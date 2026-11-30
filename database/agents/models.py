@@ -19,6 +19,7 @@ from agent_tools.hooks import AgentLoggingHook, LimitToolCounts, ToolLoggingHook
 from agent_tools.image import screenshot_bytes
 from database.agents.tooled_gui_agent import TooledGuiAgent
 from database.provider.models import Router
+from database.provider.pricing import UNKNOWN_COST
 from database.tools.models import Tool
 from observability import attributes as attrs
 from observability.events import log_event
@@ -571,15 +572,22 @@ class Agent(SQLModel, table=True):
             usage = strands_agent.event_loop_metrics.accumulated_usage
             input_tokens = usage.get("inputTokens", 0)
             output_tokens = usage.get("outputTokens", 0)
-            cost = self.router.get_conversation_cost(input_tokens, output_tokens)
             agent_logging_hook: AgentLoggingHook | None = next(
                 filter(  # pyright: ignore[reportAssignmentType]
                     lambda h: isinstance(h, AgentLoggingHook), hooks
                 ),
                 None,
             )
-            if agent_logging_hook:
-                agent_logging_hook.update_trace(finished=True, cost=cost)
+            # Pricing may wait on the provider's catalogue; a run cancelled meanwhile
+            # still finishes its trace, at UNKNOWN_COST.
+            cost = UNKNOWN_COST
+            try:
+                cost = await self.router.get_conversation_cost(
+                    input_tokens, output_tokens
+                )
+            finally:
+                if agent_logging_hook:
+                    agent_logging_hook.update_trace(finished=True, cost=cost)
             log_event(
                 logger,
                 attrs.EVENT_AGENT_USAGE,
