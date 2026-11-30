@@ -1,12 +1,14 @@
+import asyncio
 import zipfile
 from collections.abc import Sequence
 from io import BytesIO
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy.orm import raiseload
 from sqlmodel import select
 
 from database.general import SessionDep
@@ -93,6 +95,24 @@ def _get_recovery_context_or_404(
     return recovery_context
 
 
+# The export endpoints are async for their S3 downloads. Their database reads are `def`
+# dependencies, which FastAPI runs in its threadpool. They load everything the export
+# reads, so the async part runs no SQL on the event loop.
+
+
+def _agent_trace_tree_or_404(agent_trace_id: UUID, session: SessionDep) -> AgentTrace:
+    agent_trace = AgentTrace.get_with_markdown_tree(session, agent_trace_id)
+    if not agent_trace:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"AgentTrace with ID {agent_trace_id} not found.",
+        )
+    return agent_trace
+
+
+AgentTraceTreeDep = Annotated[AgentTrace, Depends(_agent_trace_tree_or_404)]
+
+
 @router.get(
     "/markdown/",
     description="Retrieve the markdown log for a given agent trace ID.",
@@ -102,22 +122,51 @@ def _get_recovery_context_or_404(
         200: {"content": {"text/markdown": {}}},
     },
 )
-async def get_agent_trace_markdown(agent_trace_id: UUID, session: SessionDep):
+async def get_agent_trace_markdown(agent_trace: AgentTraceTreeDep) -> Response:
     """
     Endpoint to retrieve the markdown log for a given agent trace ID.
     """
-    agent_trace = session.exec(
-        select(AgentTrace).where(AgentTrace.id == agent_trace_id)
+    markdown_log = await agent_trace.get_markdown_log()
+    return Response(content=markdown_log, media_type="text/markdown")
+
+
+def _successful_gui_steps_or_404(
+    exception_id: UUID, session: SessionDep
+) -> Sequence[GUITrace]:
+    """The recovery's successful GUI steps, without relationships."""
+    robot_exception = session.exec(
+        select(RobotException).where(RobotException.id == exception_id)
     ).first()
 
-    if not agent_trace:
+    if not robot_exception:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"AgentTrace with ID {agent_trace_id} not found.",
+            detail=f"RobotException with ID {exception_id} not found.",
         )
+    return session.exec(
+        select(GUITrace)
+        .join(AgentTrace)
+        .where(AgentTrace.robot_exception_id == exception_id)
+        .where(GUITrace.success)
+        .options(raiseload("*"))
+    ).all()
 
-    markdown_log = await agent_trace.get_makdown_log()
-    return Response(content=markdown_log, media_type="text/markdown")
+
+SuccessfulGUIStepsDep = Annotated[
+    Sequence[GUITrace], Depends(_successful_gui_steps_or_404)
+]
+
+
+def _ui_log_zip(ui_log: str, screenshots: dict[str, bytes]) -> bytes:
+    """The UI log and its screenshots, as a zip archive built in memory."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zipf:
+        zipf.writestr("ui_log.csv", data=ui_log)
+        # Create screenshot folder
+        zipf.mkdir("screenshots")
+        for key, img_bytes in screenshots.items():
+            zipf.writestr(f"screenshots/{key}.jpeg", data=img_bytes)
+    return buffer.getvalue()
 
 
 @router.get(
@@ -129,26 +178,12 @@ async def get_agent_trace_markdown(agent_trace_id: UUID, session: SessionDep):
         200: {"content": {"text/csv": {}}},
     },
 )
-async def get_exception_ui_log(exception_id: UUID, session: SessionDep):
+async def get_exception_ui_log(
+    gui_traces: SuccessfulGUIStepsDep,
+) -> StreamingResponse:
     """
     Retrieve the UI log for a given robot exception ID.
     """
-    robot_exception = session.exec(
-        select(RobotException).where(RobotException.id == exception_id)
-    ).first()
-
-    if not robot_exception:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"RobotException with ID {exception_id} not found.",
-        )
-    gui_traces = session.exec(
-        select(GUITrace)
-        .join(AgentTrace)
-        .where(AgentTrace.robot_exception_id == exception_id)
-        .where(GUITrace.success)
-    ).all()
-
     ui_log = "timestamp,event_type,click_x,click_y,text,screenshot\n"
     screenshots = []
 
@@ -190,16 +225,8 @@ async def get_exception_ui_log(exception_id: UUID, session: SessionDep):
 
     screenshots = await S3Client.bulk_download_bytes(screenshots)
 
-    # Construct zip file in memory
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zipf:
-        zipf.writestr("ui_log.csv", data=ui_log)
-        # Create screenshot folder
-        zipf.mkdir("screenshots")
-        for key, img_bytes in screenshots.items():
-            zipf.writestr(f"screenshots/{key}.jpeg", data=img_bytes)
-
-    return StreamingResponse(iter([buffer.getvalue()]), media_type="application/zip")
+    archive = await asyncio.to_thread(_ui_log_zip, ui_log, screenshots)
+    return StreamingResponse(iter([archive]), media_type="application/zip")
 
 
 @router.get(

@@ -32,6 +32,11 @@ S3_URL = os.getenv("S3_URL", "http://localhost:8333")
 S3_BUCKET = os.getenv("S3_BUCKET", "gateway")
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "your_access_key")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "your_secret_key")
+# The app's shared S3 client (s3/utils.py). Keep the downloads one bulk download runs at
+# once below the pool, so that a few exports and the screenshot uploads of running
+# recoveries can share the client.
+S3_POOL_CONNECTIONS = int(os.getenv("S3_POOL_CONNECTIONS") or "32")
+S3_MAX_CONCURRENT_DOWNLOADS = int(os.getenv("S3_MAX_CONCURRENT_DOWNLOADS") or "8")
 
 SECRET_KEY = os.getenv("SECRET_KEY", "your_secret_key")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))

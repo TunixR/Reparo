@@ -1,9 +1,10 @@
-"""The markdown export of a trace tree.
+"""The markdown export of a trace tree: its output, the SQL it runs and its downloads.
 
 `golden/` holds the output of the renderer as it was before it loaded the tree up front
 and downloaded the images at once; these tests pin that the output didn't change.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 import pytest_asyncio
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine
 from sqlmodel import Session
 
 from database.agents.models import Agent, AgentType
@@ -199,6 +201,74 @@ async def trace_tree(session: Session, monkeypatch: pytest.MonkeyPatch) -> Trace
     session.commit()
     session.expunge_all()
     return TraceTree(root_trace_id=_id(10), image_keys=[k1, k2, k3, k4])
+
+
+@pytest.fixture
+def export_session(engine: Engine) -> Iterator[Session]:
+    """A session of its own, as a request's: nothing of the tree is loaded in it yet."""
+    with Session(engine) as session:
+        yield session
+
+
+@pytest.fixture
+def downloads(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The key lists of every bulk download; single downloads fail the test."""
+    calls: list[list[str]] = []
+    bulk_download = MockS3Client.bulk_download_bytes
+
+    async def record(keys: list[str], bucket: str = "mock-bucket") -> dict[str, bytes]:
+        calls.append(keys)
+        return await bulk_download(keys, bucket)
+
+    async def forbidden(key: str, bucket: str = "mock-bucket") -> bytes:
+        raise AssertionError(f"downloaded {key} from {bucket} alone")
+
+    monkeypatch.setattr(MockS3Client, "bulk_download_bytes", staticmethod(record))
+    monkeypatch.setattr(MockS3Client, "download_bytes", staticmethod(forbidden))
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_rendering_a_loaded_tree_runs_no_sql_and_downloads_its_images_at_once(
+    trace_tree: TraceTree,
+    export_session: Session,
+    statements: list[str],
+    downloads: list[list[str]],
+):
+    trace = AgentTrace.get_with_markdown_tree(export_session, trace_tree.root_trace_id)
+    assert trace is not None
+    # Per level of agent traces: the traces, their agents, tool traces, tools and
+    # sub-traces; the third level has no tool traces, so no tools. It grows with the
+    # depth, not the number of traces.
+    assert len(statements) == 5 + 5 + 4
+    assert not any("JOIN" in statement for statement in statements)
+    statements.clear()
+
+    _ = await trace.get_markdown_log()
+
+    assert statements == []
+    assert downloads == [trace_tree.image_keys]
+
+
+@pytest.mark.parametrize("include_subtraces", [True, False])
+@pytest.mark.asyncio
+async def test_an_agent_trace_downloads_only_the_images_it_renders(
+    trace_tree: TraceTree,
+    export_session: Session,
+    downloads: list[list[str]],
+    include_subtraces: bool,
+):
+    trace = AgentTrace.get_with_markdown_tree(export_session, trace_tree.root_trace_id)
+    assert trace is not None
+
+    _ = await trace.get_markdown_log(include_subtraces=include_subtraces)
+
+    k1, k2, k3, k4 = trace_tree.image_keys
+    assert downloads == [[k1, k2, k3, k4] if include_subtraces else [k1, k2, k3]]
+
+
+def test_an_unknown_trace_loads_as_none(export_session: Session):
+    assert AgentTrace.get_with_markdown_tree(export_session, _id(999)) is None
 
 
 @pytest.mark.asyncio

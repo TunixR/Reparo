@@ -1,20 +1,56 @@
 import json
 from base64 import b64encode
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from typing import Any, override
 from uuid import UUID, uuid4
 
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import raiseload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import (
     Field,
     Relationship,
+    Session,
     SQLModel,
+    col,
+    select,
 )
 
 from database.keys.models import RobotKey
 from database.tools.models import Tool
 from s3 import S3Client
 from templates.recovery_payload import RecoveryPayload
+
+# The bytes of the image a markdown log embeds, by its S3 key.
+type _Images = Callable[[str], bytes]
+
+
+async def _render_with_images(render: Callable[[_Images], str]) -> str:
+    """``render``'s markdown, with its images downloaded at once.
+
+    A first render, without images, records the keys the second one embeds, so the
+    downloads follow the renderer's own walk of the trace tree.
+    """
+    keys: list[str] = []
+
+    def record(key: str) -> bytes:
+        keys.append(key)
+        return b""
+
+    _ = render(record)
+    images = await S3Client.bulk_download_bytes(keys)
+    return render(images.__getitem__)
+
+
+def _image_markdown(image: dict[str, Any], images: _Images) -> str:
+    image_uuid: str = image.get("uuid", "")
+    if image_uuid == "<uuid_pending>":
+        return "_Image upload pending..._\n"
+    image_b = images(image_uuid)
+    if not image_b:
+        return "_Image no longer available_\n"
+    return f"![Image](data:image/jpeg;base64,{b64encode(image_b).decode()})\n"
 
 
 class AgentTrace(SQLModel, table=True):
@@ -70,9 +106,30 @@ class AgentTrace(SQLModel, table=True):
         nullable=True,
     )
 
-    async def get_makdown_log(
+    @classmethod
+    def get_with_markdown_tree(
+        cls, session: Session, trace_id: UUID
+    ) -> "AgentTrace | None":
+        """The trace with all `get_markdown_log` reads, so rendering it runs no SQL."""
+        return load_agent_trace_trees(session, [trace_id]).get(trace_id)
+
+    async def get_markdown_log(
         self, include_subtraces: bool = True, include_tool_traces: bool = True
     ) -> str:
+        """The trace as markdown, with its images downloaded at once."""
+        return await _render_with_images(
+            lambda images: self.markdown_log(
+                images, include_subtraces, include_tool_traces
+            )
+        )
+
+    def markdown_log(
+        self,
+        images: _Images,
+        include_subtraces: bool = True,
+        include_tool_traces: bool = True,
+    ) -> str:
+        """The trace as markdown, embedding ``images``."""
         log = f"# Agent Trace: {self.id}\n"
         log += f"**Agent:** {self.agent.name} ({self.agent.id})\n\n"
         log += f"**Created At:** {self.created_at}\n\n"
@@ -94,30 +151,12 @@ class AgentTrace(SQLModel, table=True):
                     if "text" in part:
                         log_msg += f"{part['text']}\n"
                     elif "image" in part:
-                        image_uuid: str = part["image"].get("uuid", "")
-                        if image_uuid == "<uuid_pending>":
-                            log_msg += "_Image upload pending..._\n"
-                        else:
-                            image_b = await S3Client.download_bytes(image_uuid)
-                            if image_b:
-                                image_url = f"data:image/jpeg;base64,{b64encode(image_b).decode()}"
-                                log_msg += f"![Image]({image_url})\n"
-                            else:
-                                log_msg += "_Image no longer available_\n"
+                        log_msg += _image_markdown(part["image"], images)
                     elif "toolResult" in part:
                         content = part["toolResult"].get("content", [])
                         for item in content:
                             if item.get("image", None):
-                                image_uuid: str = item["image"].get("uuid", "")
-                                if image_uuid == "<uuid_pending>":
-                                    log_msg += "_Image upload pending..._\n"
-                                else:
-                                    image_b = await S3Client.download_bytes(image_uuid)
-                                    if image_b:
-                                        image_url = f"data:image/jpeg;base64,{b64encode(image_b).decode()}"
-                                        log_msg += f"![Image]({image_url})\n"
-                                    else:
-                                        log_msg += "_Image no longer available_\n"
+                                log_msg += _image_markdown(item["image"], images)
                             else:
                                 log_msg += f"{item}\n"
                     else:  # Unknown dict format
@@ -157,7 +196,8 @@ class AgentTrace(SQLModel, table=True):
             log_msg = f"\n### Sub-Agent Trace: {sub_trace.child_trace.agent.name}:\n"
             if include_subtraces and self.sub_agents_traces:
                 log_msg += "BEGIN Sub-Agent Trace:\n"
-                log_msg += await sub_trace.child_trace.get_makdown_log(
+                log_msg += sub_trace.child_trace.markdown_log(
+                    images,
                     include_subtraces=include_subtraces,
                     include_tool_traces=include_tool_traces,
                 )
@@ -471,3 +511,44 @@ class ToolTrace(SQLModel, table=True):
         description="Timestamp of when the trace was closed.",
         nullable=True,
     )
+
+
+def load_agent_trace_trees(
+    session: Session, trace_ids: Collection[UUID]
+) -> dict[UUID, AgentTrace]:
+    """The traces of ``trace_ids`` and their sub-agent traces, all levels down, by id.
+
+    Each trace comes with everything its markdown log reads (agent, tool traces and
+    their tools, sub-agent traces and their child traces) and nothing else: reading
+    anything more raises instead of running SQL. One round of queries per level.
+    """
+    # The ignores: SQLModel types a relationship attribute as the value it holds.
+    level_options = (
+        selectinload(AgentTrace.agent).raiseload("*"),  # pyright: ignore[reportArgumentType]
+        selectinload(AgentTrace.tool_traces).options(  # pyright: ignore[reportArgumentType]
+            selectinload(ToolTrace.tool).raiseload("*"),  # pyright: ignore[reportArgumentType]
+            raiseload("*"),
+        ),
+        # The next level's query loads the child traces.
+        selectinload(AgentTrace.sub_agents_traces).raiseload("*"),  # pyright: ignore[reportArgumentType]
+        raiseload("*"),
+    )
+    loaded: dict[UUID, AgentTrace] = {}
+    level_ids = set(trace_ids)
+    while level_ids:
+        level = session.exec(
+            select(AgentTrace)
+            .where(col(AgentTrace.id).in_(level_ids))
+            .options(*level_options)
+        ).all()
+        loaded |= {trace.id: trace for trace in level}
+        level_ids = {
+            sub_trace.child_trace_id
+            for trace in level
+            for sub_trace in trace.sub_agents_traces
+        } - loaded.keys()
+    for trace in loaded.values():
+        for sub_trace in trace.sub_agents_traces:
+            child = loaded.get(sub_trace.child_trace_id)
+            set_committed_value(sub_trace, "child_trace", child)
+    return loaded

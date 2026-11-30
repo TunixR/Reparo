@@ -1,5 +1,6 @@
+import asyncio
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -8,6 +9,7 @@ from uuid import UUID
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, event
 from sqlmodel import Session
 
 from database.agents.models import Agent
@@ -535,3 +537,83 @@ async def test_logging_exception_ui_log_matches_its_golden_export(
     assert screenshots == {
         f"screenshots/{i + 1}.jpeg": f"screen-{i}".encode() for i in exported
     }
+
+
+@pytest.mark.asyncio
+async def test_logging_exception_ui_log_reads_only_the_steps_and_their_exception(
+    session: Session,
+    statements: list[str],
+    mock_user: User,
+    mock_agent: Agent,
+    mock_robot_exception: RobotException,
+    make_agent_trace: Callable[..., AgentTrace],
+    make_gui_trace: Callable[..., GUITrace],
+    client: TestClient,
+):
+    trace = make_agent_trace(
+        agent=mock_agent, robot_exception_id=mock_robot_exception.id
+    )
+    for i in range(3):
+        key = await MockS3Client.upload_bytes(f"screen-{i}".encode(), "image/jpeg")
+        _ = make_gui_trace(agent_trace=trace, screenshot_key=key)
+    headers = make_auth_headers(mock_user, session)
+    statements.clear()
+
+    response = client.get(
+        f"/logging/ui_log/?exception_id={mock_robot_exception.id}", headers=headers
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    steps = [s for s in statements if s.startswith("SELECT guitrace.")]
+    # The join that filters the steps by recovery, and no eager loads.
+    assert len(steps) == 1
+    assert steps[0].count("JOIN") == 1
+    assert "robotexception" in " ".join(statements)
+
+
+@pytest.fixture
+def statements_on_the_loop(engine: Engine) -> Iterator[list[str]]:
+    """The SQL statements the engine runs on a thread that runs an event loop."""
+    on_the_loop: list[str] = []
+
+    def record(*args: object) -> None:
+        try:
+            _ = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        on_the_loop.append(str(args[2]))
+
+    event.listen(engine, "before_cursor_execute", record)
+    yield on_the_loop
+    event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize("export", ["markdown", "ui_log"])
+@pytest.mark.asyncio
+async def test_logging_exports_run_no_sql_on_the_event_loop(
+    export: str,
+    statements_on_the_loop: list[str],
+    session: Session,
+    mock_user: User,
+    mock_agent: Agent,
+    mock_robot_exception: RobotException,
+    make_agent_trace: Callable[..., AgentTrace],
+    make_gui_trace: Callable[..., GUITrace],
+    client: TestClient,
+):
+    trace = make_agent_trace(
+        agent=mock_agent, robot_exception_id=mock_robot_exception.id
+    )
+    key = await MockS3Client.upload_bytes(b"screen", "image/jpeg")
+    _ = make_gui_trace(agent_trace=trace, screenshot_key=key)
+    headers = make_auth_headers(mock_user, session)
+    query = {
+        "markdown": f"agent_trace_id={trace.id}",
+        "ui_log": f"exception_id={mock_robot_exception.id}",
+    }[export]
+    statements_on_the_loop.clear()
+
+    response = client.get(f"/logging/{export}/?{query}", headers=headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert statements_on_the_loop == []
