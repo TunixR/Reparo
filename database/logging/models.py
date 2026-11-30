@@ -101,13 +101,15 @@ def _message_log(index: int, msg: dict[str, Any], images: _Images) -> _Timestamp
 
 
 class AgentTrace(SQLModel, table=True):
-    # A recovery's traces in time order, also serving lookups by recovery alone.
     __table_args__ = (
+        # A recovery's traces in time order, also serving lookups by recovery alone.
         Index(
             "ix_agenttrace_robot_exception_id_created_at",
             "robot_exception_id",
             "created_at",
         ),
+        # The list's newest-first pages (``Pagination.newest_first``) scan it backwards.
+        Index("ix_agenttrace_created_at_id", "created_at", "id"),
     )
 
     id: UUID = Field(
@@ -269,6 +271,18 @@ class SubAgentTrace(SQLModel, table=True):
 
 
 class RobotException(SQLModel, table=True):
+    __table_args__ = (
+        # The list's newest-first pages (``Pagination.newest_first``) scan it backwards.
+        Index("ix_robotexception_created_at_id", "created_at", "id"),
+        # A key's recoveries newest first, also serving lookups by key alone.
+        Index(
+            "ix_robotexception_robot_key_id_created_at_id",
+            "robot_key_id",
+            "created_at",
+            "id",
+        ),
+    )
+
     id: UUID = Field(
         default_factory=uuid4,
         description="Unique identifier",
@@ -283,7 +297,6 @@ class RobotException(SQLModel, table=True):
     robot_key_id: UUID | None = Field(
         default=None,
         foreign_key="robotkey.id",
-        index=True,
         description="RobotKey used to submit the exception",
     )
     robot_key: RobotKey | None = Relationship(
@@ -473,6 +486,9 @@ class RecoveryContext(SQLModel, table=True):
 
 
 class GUITrace(SQLModel, table=True):
+    # The list's newest-first pages (``Pagination.newest_first``) scan it backwards.
+    __table_args__ = (Index("ix_guitrace_created_at_id", "created_at", "id"),)
+
     id: UUID = Field(
         default_factory=uuid4,
         description="Unique identifier",
@@ -525,6 +541,9 @@ class GUITrace(SQLModel, table=True):
 
 
 class ToolTrace(SQLModel, table=True):
+    # The list's newest-first pages (``Pagination.newest_first``) scan it backwards.
+    __table_args__ = (Index("ix_tooltrace_created_at_id", "created_at", "id"),)
+
     id: UUID = Field(
         default_factory=uuid4,
         description="Unique identifier",
@@ -616,6 +635,9 @@ class AgentGraphNodeTraceStatus(str, enum.Enum):
 
 class AgentGraphTrace(SQLModel, table=True):
     """One agent graph run of a recovery; its node traces are its steps, in order."""
+
+    # The list's newest-first pages (``Pagination.newest_first``) scan it backwards.
+    __table_args__ = (Index("ix_agentgraphtrace_created_at_id", "created_at", "id"),)
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     agent_graph_id: UUID | None = Field(
