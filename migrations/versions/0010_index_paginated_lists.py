@@ -44,8 +44,7 @@ INDEXES: list[tuple[str, str, list[str]]] = [
     ("ix_agentgraphtrace_created_at_id", "agentgraphtrace", ["created_at", "id"]),
 ]
 
-# (index, table, columns) of the 0009 indexes this revision replaces. Like ``INDEXES``,
-# tests/unit/database/test_indexes.py reads it against the models.
+# (index, table, columns) of the 0009 indexes this revision replaces.
 REPLACED: list[tuple[str, str, list[str]]] = [
     ("ix_robotexception_robot_key_id", "robotexception", ["robot_key_id"]),
 ]
