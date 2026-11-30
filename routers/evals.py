@@ -6,11 +6,12 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
-from sqlmodel import select
+from sqlmodel import Session, select
 from strands import Agent as StrandsAgent
 
-import database.general as database
 from database.agents.models import Agent, AgentType
+from database.engine import open_session
+from database.keys.models import RobotKey
 from observability import attributes as attrs
 from observability.correlation import get_request_id
 from observability.events import error_type, log_event
@@ -61,9 +62,7 @@ Based on this information, determine:
 - If the activity is within a loop: specify which iteration of the loop it should be (integer, 0-based). If not in a loop or loop iteration is irrelevant, set loop to 0."""
 
 
-def _get_valid_agent(
-    websocket: WebSocket, session: database.SessionDep
-) -> Agent | None:
+def _get_valid_agent(websocket: WebSocket, session: Session) -> Agent | None:
     agent_id = websocket.headers.get("X-AGENT-ID")
     if not agent_id:
         return None
@@ -148,11 +147,23 @@ Process Model:
 
 
 @router.websocket("/recovery/ws")
-async def handle_recovery_eval(
-    websocket: WebSocket, session: database.SessionDep
+async def handle_recovery_eval(websocket: WebSocket) -> None:
+    # Everything the run reads off the agent is loaded first; then its session
+    # ends its read transaction, so the eval holds no connection while it runs.
+    with open_session(expire_on_commit=False) as session:
+        robot_key = find_enabled_robot_key(
+            session, websocket.headers.get(ROBOT_KEY_HEADER)
+        )
+        agent = _get_valid_agent(websocket, session)
+        if agent is not None:
+            agent.load_tree()
+        session.commit()
+        await _accept_and_run_eval(websocket, robot_key, agent)
+
+
+async def _accept_and_run_eval(
+    websocket: WebSocket, robot_key: RobotKey | None, agent: Agent | None
 ) -> None:
-    robot_key = find_enabled_robot_key(session, websocket.headers.get(ROBOT_KEY_HEADER))
-    agent = _get_valid_agent(websocket, session)
     if robot_key and agent:
         await websocket.accept()
     else:
@@ -178,7 +189,7 @@ async def handle_recovery_eval(
 
             recovery_context = _build_recovery_context_or_raise(payload)
             exception = _persist_exception_with_context(
-                session, payload, robot_key, recovery_context
+                payload, robot_key, recovery_context
             )
 
             result = await _run_standalone_recovery(
