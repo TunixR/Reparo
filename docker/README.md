@@ -125,10 +125,11 @@ stack overrides service addresses and shared credentials, so they cannot drift.
 `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` are required. Seed dumps are not mounted in
 production; restore with `pg_restore` through `docker compose exec postgres`.
 
-**Schema.** The API does not create its tables on startup, and `migrations/versions/` is
-git-ignored, so a new production database needs its schema from a dump or from
-`database.general.create_db_and_tables()`. Committed Alembic migrations, run once per deploy,
-are pending work.
+**Schema.** The API does not create its tables on startup, so a new production database needs
+its schema from a dump or from `database.general.create_db_and_tables()`. `migrations/versions/`
+is git-ignored except for the revisions `.gitignore` lists, which change an existing database
+(such as adding indexes); run `uv run alembic upgrade head` once per deploy to apply them.
+`migrations/env.py` takes the database URL from `sqlalchemy.url` in `alembic.ini`.
 
 ### Integration tests
 

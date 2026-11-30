@@ -13,7 +13,9 @@ wheels/
 .env
 .vscode
 strands.log
-migrations/versions/
+# Local revisions stay untracked; committed ones are listed here.
+migrations/versions/*
+!migrations/versions/freeze_0001_index_trace_foreign_keys.py
 
 .coverage
 
