@@ -18,7 +18,7 @@ from database.keys.models import (
     RobotKeyPublic,
 )
 from middlewares.auth import get_current_user, require_admin
-from routers.common import get_or_404
+from routers.common import delete_or_409, get_or_404
 from security.utils import robot_key_hash
 
 router = APIRouter(
@@ -102,8 +102,7 @@ def delete_robot_key(
     session: SessionDep,
     _current_user: Annotated[User, Depends(require_admin)],
 ) -> None:
-    session.delete(_key(session, key_id))
-    commit_or_500(session, "delete key")
+    delete_or_409(session, _key(session, key_id))
 
 
 @router.post(

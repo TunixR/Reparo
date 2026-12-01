@@ -5,16 +5,14 @@ from io import BytesIO
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only, raiseload
 from sqlalchemy.sql.base import ExecutableOption
-from sqlmodel import Session, SQLModel, col, select
+from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
-from database.engine import commit_or_500
 from database.general import SessionDep
 from database.logging.models import (
     AgentGraphTrace,
@@ -27,7 +25,13 @@ from database.logging.models import (
     ToolTrace,
 )
 from middlewares.auth import get_current_user
-from routers.common import PageQuery, Pagination, get_or_404, not_found
+from routers.common import (
+    PageQuery,
+    Pagination,
+    delete_or_409,
+    get_or_404,
+    not_found,
+)
 from s3.utils import S3Client
 
 
@@ -103,20 +107,6 @@ def _list_traces[T: (AgentTrace, GUITrace, ToolTrace)](
         _traces_of_recovery(trace, page.robot_exception_id), trace
     )
     return session.exec(query.options(*options)).all()
-
-
-def _delete(session: Session, row: SQLModel) -> None:
-    name = type(row).__name__
-    session.delete(row)
-    try:
-        session.flush()
-    except IntegrityError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"The {name} is still referenced by other records.",
-        ) from exc
-    commit_or_500(session, f"delete {name}")
 
 
 # The export endpoints are async for their S3 downloads. Their database reads are `def`
@@ -286,7 +276,7 @@ def delete_agent_trace(
     trace_id: UUID,
     session: SessionDep,
 ) -> None:
-    _delete(session, get_or_404(session, AgentTrace, trace_id))
+    delete_or_409(session, get_or_404(session, AgentTrace, trace_id))
 
 
 @router.get(
@@ -374,7 +364,7 @@ def delete_gui_trace(
     gui_trace_id: UUID,
     session: SessionDep,
 ) -> None:
-    _delete(session, get_or_404(session, GUITrace, gui_trace_id))
+    delete_or_409(session, get_or_404(session, GUITrace, gui_trace_id))
 
 
 @router.get(
@@ -407,7 +397,7 @@ def delete_tool_trace(
     tool_trace_id: UUID,
     session: SessionDep,
 ) -> None:
-    _delete(session, get_or_404(session, ToolTrace, tool_trace_id))
+    delete_or_409(session, get_or_404(session, ToolTrace, tool_trace_id))
 
 
 @router.get(
@@ -458,7 +448,7 @@ def delete_robot_exception(
     exception_id: UUID,
     session: SessionDep,
 ) -> None:
-    _delete(session, get_or_404(session, RobotException, exception_id))
+    delete_or_409(session, get_or_404(session, RobotException, exception_id))
 
 
 @router.get(

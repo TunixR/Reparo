@@ -145,7 +145,10 @@ def test_agents_delete_of_an_agent_with_traces_keeps_both(
 
     response = client.delete(f"/agents/{mock_agent.id}", headers=headers)
 
-    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert (
+        response.json()["detail"] == "The Agent is still referenced by other records."
+    )
     session.expire_all()
     assert session.get(Agent, mock_agent.id) is not None
     assert session.get_one(AgentTrace, trace_id).agent_id == mock_agent.id

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from database.auth.models import User
+from database.keys.models import RobotKey
+from database.logging.models import RobotException
 from tests.unit.shared.auth_helpers import make_auth_headers
 
 
@@ -109,3 +114,27 @@ def test_robot_keys_toggle_requires_admin(
     toggled_back = client.post(f"/keys/toggle/{key_id}", headers=admin_headers)
     assert toggled_back.status_code == status.HTTP_200_OK
     assert toggled_back.json()["enabled"] is True
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_robot_keys_delete_of_a_key_with_exceptions_keeps_both(
+    session: Session,
+    mock_admin: User,
+    make_robot_key: Callable[..., RobotKey],
+    make_robot_exception: Callable[..., RobotException],
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    key_id = make_robot_key().id
+    exception_id = make_robot_exception(robot_key_id=key_id).id
+
+    response = client.delete(f"/keys/{key_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert (
+        response.json()["detail"]
+        == "The RobotKey is still referenced by other records."
+    )
+    session.expire_all()
+    assert session.get(RobotKey, key_id) is not None
+    assert session.get_one(RobotException, exception_id).robot_key_id == key_id

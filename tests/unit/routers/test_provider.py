@@ -155,6 +155,23 @@ def test_router_admin_delete_removes_router(
     assert session.get(Router, router_id) is None
 
 
+def test_router_delete_of_a_router_in_use_keeps_both(
+    session: Session, mock_admin: User, mock_agent: Agent, client: TestClient
+):
+    headers = make_auth_headers(mock_admin, session)
+    router_id = mock_agent.router_id
+
+    response = client.delete(f"/provider/{router_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert (
+        response.json()["detail"] == "The Router is still referenced by other records."
+    )
+    session.expire_all()
+    assert session.get(Router, router_id) is not None
+    assert session.get_one(Agent, mock_agent.id).router_id == router_id
+
+
 def test_router_admin_replace_replaces(
     session: Session, mock_admin: User, client: TestClient
 ):
