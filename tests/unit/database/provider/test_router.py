@@ -158,7 +158,7 @@ def test_router_get_model_forwards_params(make_router: Callable[..., Router]):
 
 
 @pytest.mark.asyncio
-async def test_router_cost_is_priced_by_the_openrouter_catalogue(
+async def test_router_cost_is_in_dollars_priced_by_the_openrouter_catalogue(
     make_router: Callable[..., Router], monkeypatch: pytest.MonkeyPatch
 ):
     fetched: list[httpx.URL] = []
@@ -171,7 +171,8 @@ async def test_router_cost_is_priced_by_the_openrouter_catalogue(
                 "data": [
                     {
                         "id": "vendor/model",
-                        "pricing": {"prompt": "0.000002", "completion": "0.00001"},
+                        # $3 and $15 per million tokens, as OpenRouter publishes them.
+                        "pricing": {"prompt": "0.000003", "completion": "0.000015"},
                     }
                 ]
             },
@@ -192,7 +193,8 @@ async def test_router_cost_is_priced_by_the_openrouter_catalogue(
     )
     vllm = make_router(provider_type=Router.Provider.VLLM, model_name="vendor/model")
 
-    assert await openrouter.get_conversation_cost(100, 10) == pytest.approx(300.0)
-    assert await unlisted.get_conversation_cost(100, 10) == -1.0
-    assert await vllm.get_conversation_cost(100, 10) == -1.0
+    # 10,000 tokens at $3/M plus 2,000 tokens at $15/M: $0.03 + $0.03.
+    assert await openrouter.get_conversation_cost(10_000, 2_000) == pytest.approx(0.06)
+    assert await unlisted.get_conversation_cost(10_000, 2_000) == -1.0
+    assert await vllm.get_conversation_cost(10_000, 2_000) == -1.0
     assert fetched == [httpx.URL(OPENROUTER_MODELS_URL)]

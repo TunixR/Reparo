@@ -9,6 +9,7 @@ from strands.models import Model
 
 from database.provider.pricing import (
     OPENROUTER_PRICING,
+    TOKENS_PER_RATE,
     UNKNOWN_COST,
     UNKNOWN_RATES,
     Rates,
@@ -174,15 +175,15 @@ class Router(SQLModel, table=True):
     async def get_conversation_cost(
         self, input_tokens: int, output_tokens: int
     ) -> float:
-        """Calculate the cost of a conversation based on input and output tokens.
-
-        Tokens times dollars per million tokens: the cost is in millionths of a dollar.
-        """
+        """Return the cost of a conversation of ``input_tokens`` and ``output_tokens``,
+        in dollars, or `UNKNOWN_COST` when the router model has no known price."""
         prompt_rate, completion_rate = await self.get_rates()
         if prompt_rate < 0 or completion_rate < 0:
             return UNKNOWN_COST
 
-        return (input_tokens * prompt_rate) + (output_tokens * completion_rate)
+        return (
+            input_tokens * prompt_rate + output_tokens * completion_rate
+        ) / TOKENS_PER_RATE
 
 
 class RouterPublic(SQLModel):
