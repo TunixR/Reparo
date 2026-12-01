@@ -177,6 +177,7 @@ Log events:
 | `recovery.eval_invalid` | WARN | `error.type` |
 | `gui.action_retry` | WARN | `gui.action.iteration`, `error.type`, `exception.message` |
 | `gui.max_actions_exceeded` | WARN | `gui.task.max_actions` |
+| `gui.screenshot_delete_failed` | WARN | `gui.screenshot.keys` left in S3, `error.type`, `exception.message` (bounded); their GUI traces' deletion was committed, so the objects are orphaned until removed by hand |
 | `agent.usage` | INFO | `agent.id`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `agent.cost` |
 | `http.server_error`, `http.unhandled_exception` | ERROR | `http.request.method`, `url.path`, `http.response.status_code` or `error.type` |
 | `http.client_error`, `http.validation_failed` | WARN | the same request keys, `exception.message` or `request.invalid_fields` |

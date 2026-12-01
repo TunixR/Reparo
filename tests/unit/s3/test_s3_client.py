@@ -2,7 +2,8 @@
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
@@ -14,7 +15,7 @@ import database.logging.models as logging_models
 from database.logging.models import GUITrace
 from main import app
 from s3 import utils as s3_utils
-from s3.utils import S3Client
+from s3.utils import S3Client, S3DeleteError
 from settings import S3_MAX_CONCURRENT_DOWNLOADS
 
 
@@ -34,6 +35,9 @@ class _FakeS3:
         self.delay = delay
         self.in_flight = 0
         self.max_in_flight = 0
+        self.delete_requests: list[list[str]] = []
+        self.undeletable: set[str] = set()
+        self.gate: asyncio.Event | None = None
 
     async def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         del Bucket
@@ -48,6 +52,20 @@ class _FakeS3:
     async def put_object(self, Bucket: str, Key: str, Body: bytes, ContentType: str):
         del Bucket, ContentType
         self.objects[Key] = Body
+
+    async def delete_objects(
+        self, Bucket: str, Delete: dict[str, Any]
+    ) -> dict[str, list[dict[str, str]]]:
+        """Deletes what it can; S3 reports the rest per key instead of raising."""
+        del Bucket
+        if self.gate is not None:
+            _ = await self.gate.wait()
+        keys = [item["Key"] for item in Delete["Objects"]]
+        self.delete_requests.append(keys)
+        for key in set(keys) - self.undeletable:
+            _ = self.objects.pop(key, None)
+        failed = [key for key in keys if key in self.undeletable]
+        return {"Errors": [{"Key": key, "Code": "AccessDenied"} for key in failed]}
 
 
 class _FakeSession:
@@ -222,3 +240,111 @@ async def test_bulk_download_raises_the_first_failure_once_every_download_ended(
 
     assert fake_s3.in_flight == 0
     assert _FakeSession.clients_opened == _FakeSession.clients_closed == 1
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_delete_sends_at_most_a_thousand_keys_per_request(
+    fake_s3: _FakeS3,
+):
+    keys = [f"key-{i}" for i in range(2500)]
+    fake_s3.objects = dict.fromkeys(keys, b"bytes")
+
+    await S3Client.bulk_delete_objects(keys)
+
+    assert [len(request) for request in fake_s3.delete_requests] == [1000, 1000, 500]
+    assert fake_s3.objects == {}
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_delete_raises_the_keys_s3_kept_once_every_request_ran(
+    fake_s3: _FakeS3,
+):
+    keys = [f"key-{i}" for i in range(1500)]
+    fake_s3.objects = dict.fromkeys(keys, b"bytes")
+    fake_s3.undeletable = {"key-3", "key-1200"}
+
+    with pytest.raises(S3DeleteError) as raised:
+        await S3Client.bulk_delete_objects(keys)
+
+    assert raised.value.keys == ["key-3", "key-1200"]
+    assert fake_s3.objects == {"key-3": b"bytes", "key-1200": b"bytes"}
+
+
+@pytest.mark.usefixtures("fake_s3")
+@pytest.mark.asyncio
+async def test_a_bulk_delete_of_no_keys_opens_no_client():
+    await S3Client.bulk_delete_objects([])
+    assert _FakeSession.clients_opened == 0
+
+
+def _in_thread[T](run: Callable[[], T]) -> T:
+    """``run``'s result, run in a new thread."""
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        return thread.submit(run).result()
+
+
+@pytest.fixture
+def app_loop(fake_s3: _FakeS3) -> Iterator[asyncio.AbstractEventLoop]:
+    """An event loop running in a thread of its own, as the app's does, with the client open."""
+    del fake_s3
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+    asyncio.run_coroutine_threadsafe(S3Client.open(), loop).result()
+    yield loop
+    asyncio.run_coroutine_threadsafe(S3Client.close(), loop).result()
+    _ = loop.call_soon_threadsafe(loop.stop)
+    thread.join()
+    loop.close()
+
+
+def test_a_background_delete_from_a_thread_runs_on_the_app_loop_without_waiting(
+    fake_s3: _FakeS3, app_loop: asyncio.AbstractEventLoop
+):
+    fake_s3.objects["k"] = b"bytes"
+    fake_s3.gate = asyncio.Event()
+
+    deleted = _in_thread(lambda: S3Client.start_bulk_delete(["k"]))
+
+    assert not deleted.done()
+    _ = app_loop.call_soon_threadsafe(fake_s3.gate.set)
+    deleted.result(timeout=5)
+    assert fake_s3.objects == {}
+    assert (_FakeSession.sessions, _FakeSession.clients_opened) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_background_delete_on_a_running_loop_runs_after_the_caller_returns(
+    fake_s3: _FakeS3,
+):
+    fake_s3.objects["k"] = b"bytes"
+
+    deleted = S3Client.start_bulk_delete(["k"])
+
+    assert not deleted.done()
+    await asyncio.wrap_future(deleted)
+    assert fake_s3.objects == {}
+
+
+def test_a_background_delete_with_no_app_loop_runs_in_the_thread_on_its_own_session(
+    fake_s3: _FakeS3,
+):
+    fake_s3.objects["k"] = b"bytes"
+    asyncio.run(S3Client.open())  # Its loop is closed once `asyncio.run` returns.
+
+    deleted = _in_thread(lambda: S3Client.start_bulk_delete(["k"]))
+
+    assert deleted.done()
+    assert fake_s3.objects == {}
+    assert (_FakeSession.sessions, _FakeSession.clients_opened) == (2, 2)
+
+
+def test_a_background_delete_fails_in_its_future_not_in_the_caller(fake_s3: _FakeS3):
+    fake_s3.objects["k"] = b"bytes"
+    fake_s3.undeletable = {"k"}
+
+    deleted = S3Client.start_bulk_delete(["k"])
+
+    failure = deleted.exception()
+    assert isinstance(failure, S3DeleteError)
+    assert failure.keys == ["k"]
