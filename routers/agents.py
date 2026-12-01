@@ -20,7 +20,7 @@ from database.engine import commit_or_500
 from database.general import SessionDep
 from database.provider.models import Router
 from middlewares.auth import get_current_user, require_admin
-from routers.common import get_or_404
+from routers.common import delete_or_409, get_or_404
 
 router = APIRouter(
     prefix="/agents",
@@ -135,8 +135,7 @@ def delete_agent(
     agent = get_or_404(session, Agent, agent_id)
 
     try:
-        service.delete_agent(session, agent)
+        service.ensure_agent_deletable(session, agent)
     except service.AgentGraphError as e:
-        session.rollback()
         raise HTTPException(status_code=e.status_code, detail=e.detail()) from e
-    commit_or_500(session, "delete agent")
+    delete_or_409(session, agent)

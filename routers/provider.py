@@ -17,7 +17,7 @@ from database.provider.models import (
     RouterUpdate,
 )
 from middlewares.auth import get_current_user, require_admin
-from routers.common import get_or_404
+from routers.common import delete_or_409, get_or_404
 
 router = APIRouter(
     prefix="/provider", tags=["Provider"], dependencies=[Depends(get_current_user)]
@@ -156,5 +156,4 @@ def delete_router(
     session: SessionDep,
     _current_user: Annotated[User, Depends(require_admin)],
 ) -> None:
-    session.delete(get_or_404(session, Router, router_id))
-    commit_or_500(session, "delete router")
+    delete_or_409(session, get_or_404(session, Router, router_id))

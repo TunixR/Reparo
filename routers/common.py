@@ -7,8 +7,11 @@ from uuid import UUID
 
 from fastapi import HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, col
 from sqlmodel.sql.expression import SelectOfScalar
+
+from database.engine import commit_or_500
 
 
 class _Identified(Protocol):
@@ -66,3 +69,18 @@ def find_or_404[T: _Identified](rows: Iterable[T], row_id: UUID, detail: str) ->
     if row is None:
         raise not_found(detail)
     return row
+
+
+def delete_or_409(session: Session, row: SQLModel) -> None:
+    """Delete ``row`` and commit, or a 409 if other rows still reference it."""
+    name = type(row).__name__
+    session.delete(row)
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The {name} is still referenced by other records.",
+        ) from exc
+    commit_or_500(session, f"delete {name}")

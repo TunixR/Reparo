@@ -220,8 +220,8 @@ def update_agent(
     return ignored
 
 
-def delete_agent(session: Session, agent: Agent) -> None:
-    """Delete ``agent`` unless a graph, enabled or a draft, has a node that runs it."""
+def ensure_agent_deletable(session: Session, agent: Agent) -> None:
+    """Reject deleting ``agent`` while a graph, enabled or a draft, has a node that runs it."""
     graphs = _graphs_using(session, agent, enabled_only=False)
     if graphs:
         raise _in_use(
@@ -230,7 +230,6 @@ def delete_agent(session: Session, agent: Agent) -> None:
             graphs,
             kind="agent graph",
         )
-    session.delete(agent)
 
 
 def _contract(agent: Agent) -> tuple[object, ...]:
