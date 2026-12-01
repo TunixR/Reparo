@@ -169,7 +169,7 @@ def _start_sub_agent(parent: AgentLoggingHook) -> None:
     ).log_start(FakeBeforeInvocationEvent())
 
 
-def test_starting_a_sub_agent_reads_no_agent_trace(
+def test_starting_a_sub_agent_reads_nothing(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, mock_agent: Agent
 ):
     monkeypatch.setattr(database.engine, "general_engine", engine)
@@ -180,8 +180,8 @@ def test_starting_a_sub_agent_reads_no_agent_trace(
     with emitted_sql(engine) as statements:
         _start_sub_agent(hook)
 
-    assert "subagenttrace" in tables_read(statements)
-    assert "agenttrace" not in tables_read(statements)
+    # Its trace and its link are inserted; the link's rules are constraints.
+    assert tables_read(statements) == set()
 
 
 def test_updating_a_running_agent_trace_reads_none_of_its_gui_or_sub_agent_traces(

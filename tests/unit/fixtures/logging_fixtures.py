@@ -12,7 +12,13 @@ from sqlmodel import Session
 
 from database.agents.models import Agent
 from database.keys.models import RobotKey
-from database.logging.models import AgentTrace, GUITrace, RobotException, ToolTrace
+from database.logging.models import (
+    AgentTrace,
+    GUITrace,
+    RobotException,
+    SubAgentTrace,
+    ToolTrace,
+)
 from database.tools.models import Tool
 from security.utils import robot_key_hash
 
@@ -174,3 +180,17 @@ def mock_tool_trace(
     mock_tool: Tool,
 ) -> ToolTrace:
     return make_tool_trace(agent_trace=mock_agent_trace, tool=mock_tool)
+
+
+@pytest.fixture
+def make_sub_agent_trace(session: Session):
+    def _make_sub_agent_trace(
+        *, parent: AgentTrace, child: AgentTrace
+    ) -> SubAgentTrace:
+        link = SubAgentTrace(parent_trace_id=parent.id, child_trace_id=child.id)
+        session.add(link)
+        session.commit()
+        session.refresh(link)
+        return link
+
+    return _make_sub_agent_trace

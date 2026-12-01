@@ -144,3 +144,13 @@ knowingly leave one behind, add it here.
   write, but a slow database stalls the whole process.
 - **What fixing it means:** run the writes off the loop (a thread or an async engine), keeping
   their order per trace, since a node trace links to an agent trace inserted just before it.
+
+## 14. Unit tests ignore foreign keys unless they ask
+
+- **Where:** `engine_fixture` and the opt-in `foreign_keys` fixture in
+  `tests/unit/fixtures/session_fixture.py`.
+- **Why it's debt:** SQLite leaves foreign keys off, and several tests insert rows whose parents
+  don't exist, so only the tests that ask for `foreign_keys` enforce them and their `ON DELETE`
+  actions. Every other test passes deletes and inserts that Postgres rejects (#372).
+- **What fixing it means:** make those tests insert real parents, turn foreign keys on in
+  `engine_fixture` for every connection, and delete the `foreign_keys` fixture.
