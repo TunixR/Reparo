@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, override
 from uuid import UUID, uuid4
 
+from sqlalchemy import Index
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import (
     Field,
@@ -18,6 +19,15 @@ from templates.recovery_payload import RecoveryPayload
 
 
 class AgentTrace(SQLModel, table=True):
+    # A recovery's traces in time order, also serving lookups by recovery alone.
+    __table_args__ = (
+        Index(
+            "ix_agenttrace_robot_exception_id_created_at",
+            "robot_exception_id",
+            "created_at",
+        ),
+    )
+
     id: UUID = Field(
         default_factory=uuid4,
         description="Unique identifier",
@@ -29,7 +39,7 @@ class AgentTrace(SQLModel, table=True):
     )
     robot_exception: "RobotException" = Relationship(back_populates="agent_traces")
 
-    agent_id: UUID = Field(foreign_key="agent.id")
+    agent_id: UUID = Field(foreign_key="agent.id", index=True)
     agent: "Agent" = Relationship(back_populates="traces")  # noqa: F821 # pyright:ignore[reportUndefinedVariable]
 
     # Grows with every GUI step, so access raises: read it with an explicit query.
@@ -179,6 +189,7 @@ class SubAgentTrace(SQLModel, table=True):
     )
     parent_trace_id: UUID = Field(
         foreign_key="agenttrace.id",
+        index=True,
         description="Foreign key to the parent agent trace.",
     )
     parent_trace: AgentTrace = Relationship(
@@ -187,6 +198,7 @@ class SubAgentTrace(SQLModel, table=True):
     )
     child_trace_id: UUID = Field(
         foreign_key="agenttrace.id",
+        index=True,
         description="Foreign key to the child agent trace.",
     )
     child_trace: AgentTrace = Relationship(
@@ -214,6 +226,7 @@ class RobotException(SQLModel, table=True):
     robot_key_id: UUID | None = Field(
         default=None,
         foreign_key="robotkey.id",
+        index=True,
         description="RobotKey used to submit the exception",
     )
     robot_key: RobotKey | None = Relationship(
@@ -251,7 +264,7 @@ class RecoveryUiLogEntry(SQLModel, table=True):
     )
 
     recovery_context_id: UUID | None = Field(
-        default=None, foreign_key="recoverycontext.id"
+        default=None, foreign_key="recoverycontext.id", index=True
     )
     recovery_context: "RecoveryContext" = Relationship(back_populates="ui_log_entries")
 
@@ -310,7 +323,7 @@ class RecoveryContext(SQLModel, table=True):
     )
 
     robot_exception_id: UUID | None = Field(
-        default=None, foreign_key="robotexception.id"
+        default=None, foreign_key="robotexception.id", index=True
     )
     robot_exception: RobotException | None = Relationship(
         sa_relationship_kwargs={"uselist": False}, back_populates="recovery_context"
@@ -396,6 +409,7 @@ class GUITrace(SQLModel, table=True):
     agent_trace_id: UUID = Field(
         foreign_key="agenttrace.id",
         ondelete="CASCADE",
+        index=True,
     )
     agent_trace: AgentTrace = Relationship(
         sa_relationship_kwargs={"foreign_keys": "GUITrace.agent_trace_id"},
@@ -444,13 +458,13 @@ class ToolTrace(SQLModel, table=True):
         primary_key=True,
     )
 
-    agent_trace_id: UUID = Field(foreign_key="agenttrace.id")
+    agent_trace_id: UUID = Field(foreign_key="agenttrace.id", index=True)
     agent_trace: AgentTrace = Relationship(
         back_populates="tool_traces",
         sa_relationship_kwargs={"foreign_keys": "ToolTrace.agent_trace_id"},
     )
 
-    tool_id: UUID = Field(foreign_key="tool.id")
+    tool_id: UUID = Field(foreign_key="tool.id", index=True)
     tool: Tool = Relationship(back_populates="traces")
 
     input: dict[str, Any] = Field(
