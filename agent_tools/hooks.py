@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 
 from opentelemetry import trace as trace_api
 from pydantic import ValidationError
-from sqlmodel import Session
 from strands.hooks import (
     AfterToolCallEvent,
     BeforeInvocationEvent,
@@ -19,6 +18,8 @@ from strands.hooks import (
 from strands.types.content import ContentBlock, Message
 from strands.types.tools import ToolResultContent
 
+from database.engine import open_session, update_by_id
+from database.logging.models import AgentTrace, GUITrace, SubAgentTrace, ToolTrace
 from observability import attributes as attrs
 from settings import MAX_GUI_IMAGES
 
@@ -157,14 +158,11 @@ class ToolLoggingHook(HookProvider):
         registry.add_callback(AfterToolCallEvent, self.log_tool_response)
 
     def log_tool_call(self, event: BeforeToolCallEvent) -> None:
-        from database.engine import general_engine
-        from database.logging.models import ToolTrace
-
         tool_name = event.tool_use.get("name", "")
         if tool_name not in self.tools:
             return
 
-        with Session(general_engine) as session:
+        with open_session() as session:
             trace_id = uuid4()
             tool_trace = ToolTrace(
                 id=trace_id,
@@ -177,32 +175,24 @@ class ToolLoggingHook(HookProvider):
             self.trace_id = trace_id
 
     def log_tool_response(self, event: AfterToolCallEvent) -> None:
-        from database.engine import general_engine
-        from database.logging.models import ToolTrace
-
         tool_name = event.tool_use.get("name", "")
         if tool_name not in self.tools:
             return
 
-        with Session(general_engine) as session:
-            tool_trace = session.get(ToolTrace, self.trace_id)
+        if event.exception:
+            output, success = str(event.exception), False
+        else:
+            # FIXME: Support only text output for now
+            output = next(iter(event.result.get("content", [])), {}).get("text", "")
+            success = True
 
-            if not tool_trace:
-                raise RuntimeError(f"ToolTrace with id {self.trace_id} not found.")
-
-            tool_trace.finished_at = datetime.now(UTC)
-
-            if event.exception:
-                tool_trace.output = str(event.exception)
-                tool_trace.success = False
-            else:
-                tool_trace.output = next(iter(event.result.get("content", [])), {}).get(
-                    "text", ""
-                )  # FIXME: Support only text output for now
-                tool_trace.success = True
-
-            session.add(tool_trace)
-            session.commit()
+        update_by_id(
+            ToolTrace,
+            self.trace_id,
+            output=output,
+            success=success,
+            finished_at=datetime.now(UTC),
+        )
 
 
 class AgentLoggingHook(HookProvider):
@@ -240,10 +230,8 @@ class AgentLoggingHook(HookProvider):
         # Skip if already logged, can happen if multiple invocations are made
         if self.created:
             return
-        from database.engine import general_engine
-        from database.logging.models import AgentTrace, SubAgentTrace
 
-        with Session(general_engine) as session:
+        with open_session() as session:
             # We first register the agent trace here
             trace = AgentTrace(
                 id=self.agent_trace_id,
@@ -304,23 +292,16 @@ class AgentLoggingHook(HookProvider):
         self.update_trace()
 
     def update_trace(self, finished: bool = False, cost: float = 0.0):
-        from database.engine import general_engine
-        from database.logging.models import AgentTrace
+        """Write the messages logged so far, and the finish, in one UPDATE.
 
-        with Session(general_engine) as session:
-            trace = session.get(AgentTrace, self.agent_trace_id)
-            if not trace:
-                raise RuntimeError(
-                    f"AgentTrace with id {self.agent_trace_id} not found."
-                )
-
-            trace.messages = self.messages
-            if finished:
-                trace.finished_at = datetime.now(UTC)
-                trace.cost = cost
-
-            session.add(trace)
-            session.commit()
+        The whole list is written each time, not appended: an earlier message
+        changes when its screenshot's S3 uuid is filled in, and Postgres rewrites
+        the whole JSONB value on any change anyway.
+        """
+        values: dict[str, object] = {"messages": self.messages}
+        if finished:
+            values |= {"finished_at": datetime.now(UTC), "cost": cost}
+        update_by_id(AgentTrace, self.agent_trace_id, **values)
 
     async def register_gui_trace(
         self,
@@ -334,45 +315,40 @@ class AgentLoggingHook(HookProvider):
         if not self.is_gui_agent:
             raise RuntimeError("Cannot register GUI trace for non-GUI agent.")
 
-        from database.engine import general_engine
-        from database.logging.models import GUITrace
-
-        with Session(general_engine) as session:
-            gui_trace = await GUITrace.create(
-                screenshot_b=screenshot_bytes,
-                agent_trace_id=self.agent_trace_id,
-                action_type=action_type,
-                action_content=action_content,
-                success=success,
-                created_at=started_at,
-                finished_at=finished_at,
-            )
+        gui_trace = await GUITrace.create(
+            screenshot_b=screenshot_bytes,
+            agent_trace_id=self.agent_trace_id,
+            action_type=action_type,
+            action_content=action_content,
+            success=success,
+            created_at=started_at,
+            finished_at=finished_at,
+        )
+        # Every column is set in Python, so nothing is read back after the insert.
+        with open_session(expire_on_commit=False) as session:
             session.add(gui_trace)
             session.commit()
-            session.refresh(gui_trace)
 
-            # This is a fucking hack if I've ever seen one
-            # We need to update the agent trace messages with images so that they contain the uuid of the image stored in S3
-            # However GUI traces are not saved until the message has been sent and processed by the agent. Thus, here we retrieve the last
-            # message with image and fill in the image_uuid previously missing
-            for msg in reversed(self.messages):
-                for part in msg["content"]:
-                    if (
-                        part.get("image", None)
-                        and part["image"].get("uuid", None) == "<uuid_pending>"
-                    ):
-                        part["image"]["uuid"] = str(gui_trace.screenshot_key)
-                        self.update_trace()
-                        return
+        # This is a fucking hack if I've ever seen one
+        # We need to update the agent trace messages with images so that they contain the uuid of the image stored in S3
+        # However GUI traces are not saved until the message has been sent and processed by the agent. Thus, here we retrieve the last
+        # message with image and fill in the image_uuid previously missing
+        for msg in reversed(self.messages):
+            for part in msg["content"]:
+                if (
+                    part.get("image", None)
+                    and part["image"].get("uuid", None) == "<uuid_pending>"
+                ):
+                    part["image"]["uuid"] = str(gui_trace.screenshot_key)
+                    self.update_trace()
+                    return
 
-                    elif (
-                        isinstance(part, dict)
-                        and (toolresult := part.get("toolResult", None))
-                        and (content := toolresult.get("content", None))
-                    ):
-                        for item in content:
-                            if item.get("image", None) and item["image"].get(
-                                "uuid", None
-                            ):
-                                item["image"]["uuid"] = str(gui_trace.screenshot_key)
-                                return
+                elif (
+                    isinstance(part, dict)
+                    and (toolresult := part.get("toolResult", None))
+                    and (content := toolresult.get("content", None))
+                ):
+                    for item in content:
+                        if item.get("image", None) and item["image"].get("uuid", None):
+                            item["image"]["uuid"] = str(gui_trace.screenshot_key)
+                            return

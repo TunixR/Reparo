@@ -11,12 +11,14 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.concurrency import run_in_threadpool
 from opentelemetry import trace
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import Session, select
 
 import database.general as database
 from database.agents.models import Agent, AgentType
+from database.engine import open_session, update_by_id
 from database.keys.models import RobotKey
 from database.logging.models import RecoveryContext, RobotException
 from observability import attributes as attrs
@@ -45,9 +47,7 @@ class RecoveryWsErrorResponse(TemplateModel):
     content: str
 
 
-def find_enabled_robot_key(
-    session: database.SessionDep, key_raw: str | None
-) -> RobotKey | None:
+def find_enabled_robot_key(session: Session, key_raw: str | None) -> RobotKey | None:
     """Return the enabled robot key matching a raw key, if any."""
     if not key_raw:
         return None
@@ -61,10 +61,26 @@ def find_enabled_robot_key(
     return robot_key
 
 
-def _get_gateway_agent(session: database.SessionDep):
+def _find_enabled_robot_key_alone(key_raw: str | None) -> RobotKey | None:
+    """`find_enabled_robot_key` in a session of its own, closed before it returns."""
+    with open_session() as session:
+        return find_enabled_robot_key(session, key_raw)
+
+
+def _get_gateway_agent(session: Session):
     return session.exec(
         select(database.Agent).where(database.Agent.type == AgentType.GatewayAgent)
     ).first()
+
+
+def _load_agent_tree(session: Session, agent: Agent) -> None:
+    """Load every agent below ``agent``, then end the session's read transaction.
+
+    The session's connection goes back to the pool for the minutes the recovery
+    lasts; the agents stay attached and readable (``expire_on_commit`` false).
+    """
+    agent.load_tree()
+    session.commit()
 
 
 def _build_recovery_context_or_raise(data: dict[str, Any]):
@@ -79,19 +95,25 @@ def _build_recovery_context_or_raise(data: dict[str, Any]):
 
 
 def _persist_exception_with_context(
-    session: database.SessionDep,
     data: dict[str, Any],
     robot_key: RobotKey,
     recovery_context: RecoveryContext,
-):
+) -> RobotException:
+    """Save the exception and its recovery context, in a session of its own.
+
+    Both stay readable afterwards. The context is read back once: the gateway's
+    prompt prints its ``variables`` as Postgres returns them (JSONB orders their
+    keys), as it did when the run read them through its request session.
+    """
     exception = RobotException(
         exception_details=data,
         robot_key_id=robot_key.id,
     )
     exception.recovery_context = recovery_context
-    session.add(exception)
-    session.commit()
-    session.refresh(exception)
+    with open_session(expire_on_commit=False) as session:
+        session.add(exception)
+        session.commit()
+        session.refresh(recovery_context)
     return exception
 
 
@@ -153,11 +175,18 @@ async def _invoke_gateway_agent(
 
 
 @router.websocket("/robot_exception/ws")
-async def handle_robot_exception(websocket: WebSocket, session: database.SessionDep):
+async def handle_robot_exception(websocket: WebSocket):
     """
     Passes the exception to the robot exception handler for processing.
+
+    The connection lives for the whole recovery, so it takes no request-scoped
+    session: each database step opens and closes its own. The key is checked
+    in a worker thread, so a slow database doesn't stall the event loop, and
+    with it every other robot's handshake.
     """
-    robot_key = find_enabled_robot_key(session, websocket.headers.get(ROBOT_KEY_HEADER))
+    robot_key = await run_in_threadpool(
+        _find_enabled_robot_key_alone, websocket.headers.get(ROBOT_KEY_HEADER)
+    )
     if not robot_key:
         telemetry.auth_failed(websocket.client)
         raise WebSocketDisconnect(code=1008, reason="Invalid robot key")
@@ -184,63 +213,14 @@ async def handle_robot_exception(websocket: WebSocket, session: database.Session
             data = json.loads(raw)
             turn.payload_received(raw, data)
 
-            agent = _get_gateway_agent(session)
-
-            if not agent:
-                turn.no_gateway_agent()
-                await websocket.send_json(
-                    {
-                        "type": "done",
-                        "content": "No GatewayAgent found in the database.",
-                    }
+            # Open for the run, but holding no connection: each read
+            # transaction on it ends before the next wait.
+            with open_session(expire_on_commit=False) as agent_session:
+                agent = _get_gateway_agent(agent_session)
+                agent_session.commit()
+                await _recover_with_agent(
+                    websocket, turn, robot_key, data, agent, agent_session
                 )
-                await websocket.close()
-                return
-
-            turn.agent_selected(agent.id)
-
-            try:
-                recovery_context = _build_recovery_context_or_raise(data)
-                turn.context_built(recovery_context)
-
-                with turn.persisting():
-                    exception = _persist_exception_with_context(
-                        session, data, robot_key, recovery_context
-                    )
-                turn.persisted(exception.id)
-
-                # Strands traces the agent run as a child span of this turn.
-                response = await _invoke_gateway_agent(
-                    agent, websocket, exception, recovery_context
-                )
-                success = bool(response.get("success", False))
-
-                await websocket.send_json(
-                    {"type": "done", "content": response, "id": str(exception.id)}
-                )
-                await websocket.close()
-
-                exception.infered_success = success
-                session.add(exception)
-                session.commit()
-                turn.completed(success)
-            except WebSocketDisconnect:
-                turn.client_disconnected()
-            except RecoveryWsDomainError as exc:
-                turn.invalid_payload(exc)
-                await websocket.send_json(
-                    RecoveryWsErrorResponse(
-                        code=exc.code,
-                        content=exc.content,
-                    ).model_dump()
-                )
-                await websocket.close(code=1003, reason=exc.content)
-            except Exception as exc:  # noqa: BLE001 - reported to the client and the span
-                turn.failed(exc)
-                await websocket.send_json(
-                    {"type": "error", "content": "Internal server error"}
-                )
-                await websocket.close()
 
         keep = asyncio.create_task(keep_alive())
         work = asyncio.create_task(handle_exception())
@@ -249,6 +229,69 @@ async def handle_robot_exception(websocket: WebSocket, session: database.Session
         )
         for task in pending:
             _ = task.cancel()
+
+
+async def _recover_with_agent(
+    websocket: WebSocket,
+    turn: telemetry.RecoveryTurnTelemetry,
+    robot_key: RobotKey,
+    data: dict[str, Any],
+    agent: Agent | None,
+    agent_session: Session,
+) -> None:
+    """Run the gateway agent, read in ``agent_session``, on a payload and answer the robot."""
+    if not agent:
+        turn.no_gateway_agent()
+        await websocket.send_json(
+            {
+                "type": "done",
+                "content": "No GatewayAgent found in the database.",
+            }
+        )
+        await websocket.close()
+        return
+
+    turn.agent_selected(agent.id)
+
+    try:
+        recovery_context = _build_recovery_context_or_raise(data)
+        turn.context_built(recovery_context)
+
+        with turn.persisting():
+            exception = _persist_exception_with_context(
+                data, robot_key, recovery_context
+            )
+        turn.persisted(exception.id)
+
+        _load_agent_tree(agent_session, agent)
+        # Strands traces the agent run as a child span of this turn.
+        response = await _invoke_gateway_agent(
+            agent, websocket, exception, recovery_context
+        )
+        success = bool(response.get("success", False))
+
+        await websocket.send_json(
+            {"type": "done", "content": response, "id": str(exception.id)}
+        )
+        await websocket.close()
+
+        update_by_id(RobotException, exception.id, infered_success=success)
+        turn.completed(success)
+    except WebSocketDisconnect:
+        turn.client_disconnected()
+    except RecoveryWsDomainError as exc:
+        turn.invalid_payload(exc)
+        await websocket.send_json(
+            RecoveryWsErrorResponse(
+                code=exc.code,
+                content=exc.content,
+            ).model_dump()
+        )
+        await websocket.close(code=1003, reason=exc.content)
+    except Exception as exc:  # noqa: BLE001 - reported to the client and the span
+        turn.failed(exc)
+        await websocket.send_json({"type": "error", "content": "Internal server error"})
+        await websocket.close()
 
 
 @router.post("/report_result/{recovery_id}")
