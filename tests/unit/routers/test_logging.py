@@ -7,6 +7,7 @@ from io import BytesIO, StringIO
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
@@ -23,6 +24,7 @@ from database.provider.models import Router
 from database.tools.models import Tool
 from tests.unit.shared.auth_helpers import Headers, make_auth_headers
 from tests.unit.shared.mock_s3 import MockS3Client
+from tests.unit.shared.sql_statements import recorded_statements, touching
 
 
 def test_logging_agent_traces_requires_auth(client: TestClient):
@@ -222,19 +224,46 @@ def test_logging_delete_tool_trace_deletes_trace(
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_logging_agent_traces_lists_existing_traces(
+def test_an_agent_trace_list_answers_summaries(
     session: Session,
     mock_user: User,
     mock_agent_trace: AgentTrace,
     client: TestClient,
 ):
     headers = make_auth_headers(mock_user, session)
-    response = client.get("/logging/agent_traces", headers=headers)
-    assert response.status_code == status.HTTP_200_OK
 
-    payload = response.json()
-    got_ids = {item["id"] for item in payload}
-    assert str(mock_agent_trace.id) in got_ids
+    [summary] = client.get("/logging/agent_traces", headers=headers).json()
+
+    assert summary["id"] == str(mock_agent_trace.id)
+    assert set(summary) == {
+        "id",
+        "agent_id",
+        "robot_exception_id",
+        "message_count",
+        "cost",
+        "created_at",
+        "finished_at",
+    }
+
+
+def test_listing_agent_traces_reads_none_of_their_messages_or_inputs(
+    engine: Engine,
+    session: Session,
+    mock_user: User,
+    mock_agent_trace: AgentTrace,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_user, session)
+
+    with recorded_statements(engine) as statements:
+        response = client.get("/logging/agent_traces", headers=headers)
+
+    assert [t["id"] for t in response.json()] == [str(mock_agent_trace.id)]
+    reads = touching(statements, "SELECT", "agenttrace")
+    assert reads
+    assert not [
+        s for s in reads if "AGENTTRACE.MESSAGES" in s or "AGENTTRACE.INPUTS" in s
+    ]
 
 
 def test_logging_get_agent_trace_returns_404_for_missing_id(

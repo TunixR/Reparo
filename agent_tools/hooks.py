@@ -354,7 +354,10 @@ class AgentLoggingHook(HookProvider):
         changes when its screenshot's S3 uuid is filled in, and Postgres rewrites
         the whole JSONB value on any change anyway (see TECH_DEBT.md).
         """
-        values: dict[str, object] = {"messages": self.messages}
+        values: dict[str, object] = {
+            "messages": self.messages,
+            "message_count": len(self.messages),
+        }
         if finished:
             values |= {"finished_at": datetime.now(UTC), "cost": cost}
         update_by_id(AgentTrace, self.agent_trace_id, **values)

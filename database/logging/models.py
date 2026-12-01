@@ -151,6 +151,8 @@ class AgentTrace(SQLModel, table=True):
     # Input and output messages exchanged with the LLM
     # Each message is a dict with 'role' and 'content' keys
     messages: list[dict[str, Any]] | None = Field(default=None, sa_type=JSONB)
+    # Kept with the messages, so a list shows it without reading them.
+    message_count: int = Field(default=0, description="How many messages it logged.")
 
     cost: float = Field(default=0.0)
 
@@ -819,5 +821,21 @@ class AgentGraphTraceRead(SQLModel):
     terminal_node_key: str | None
     answer: dict[str, Any] | None
     node_traces: list[AgentGraphNodeTraceRead]
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class AgentTraceSummary(SQLModel):
+    """An agent trace in a list: what picks it, without its LLM conversation.
+
+    A list loads only these columns; the messages and inputs, often large, are read
+    with the trace itself (`GET /logging/agent_traces/{trace_id}`).
+    """
+
+    id: UUID
+    agent_id: UUID
+    robot_exception_id: UUID | None
+    message_count: int
+    cost: float
     created_at: datetime
     finished_at: datetime | None
