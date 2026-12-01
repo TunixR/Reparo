@@ -136,9 +136,9 @@ async def s3_bucket() -> AsyncIterator[str]:
     try:
         async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
             try:
-                await s3c.head_bucket(Bucket=settings.S3_BUCKET)
+                await s3c.s3.head_bucket(Bucket=settings.S3_BUCKET)
             except bex.ClientError:
-                await s3c.create_bucket(Bucket=settings.S3_BUCKET)
+                await s3c.s3.create_bucket(Bucket=settings.S3_BUCKET)
     except Exception as exc:  # noqa: BLE001 - any failure means "no S3 here"
         pytest.skip(f"S3 not reachable at {settings.S3_URL}: {exc}")
     yield settings.S3_BUCKET

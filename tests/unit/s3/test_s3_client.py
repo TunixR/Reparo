@@ -191,6 +191,26 @@ async def test_bulk_download_overlaps_up_to_the_limit_and_keeps_the_key_order(
 
 
 @pytest.mark.asyncio
+async def test_concurrent_bulk_downloads_on_the_open_client_share_the_limit(
+    fake_s3: _FakeS3,
+):
+    fake_s3.delay = 0.01
+    keys = [f"key-{i}" for i in range(4 * S3_MAX_CONCURRENT_DOWNLOADS)]
+    for key in keys:
+        fake_s3.objects[key] = key.encode()
+    half = len(keys) // 2
+    await S3Client.open()
+
+    _ = await asyncio.gather(
+        S3Client.bulk_download_bytes(keys[:half]),
+        S3Client.bulk_download_bytes(keys[half:]),
+    )
+
+    assert fake_s3.max_in_flight == S3_MAX_CONCURRENT_DOWNLOADS
+    await S3Client.close()
+
+
+@pytest.mark.asyncio
 async def test_bulk_download_raises_the_first_failure_once_every_download_ended(
     fake_s3: _FakeS3,
 ):

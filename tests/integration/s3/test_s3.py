@@ -14,13 +14,13 @@ async def _ensure_bucket_exists() -> None:
     """
     async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
         try:
-            await s3c.head_bucket(Bucket=S3_BUCKET)
+            await s3c.s3.head_bucket(Bucket=S3_BUCKET)
         except bex.ClientError as e:
             # Try to create the bucket if it doesn't exist.
             # For us-east-1, CreateBucketConfiguration should be omitted.
             error_code = e.response.get("Error", {}).get("Code", "")
             if error_code in {"404", "NoSuchBucket", "NotFound"}:
-                await s3c.create_bucket(Bucket=S3_BUCKET)
+                await s3c.s3.create_bucket(Bucket=S3_BUCKET)
             else:
                 raise
 
@@ -36,7 +36,7 @@ async def s3_ready():
     try:
         async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
             # Basic connectivity check
-            await s3c.list_buckets()
+            await s3c.s3.list_buckets()
     except Exception as e:
         pytest.skip(f"S3 integration tests skipped (cannot connect to {S3_URL}): {e}")
 
