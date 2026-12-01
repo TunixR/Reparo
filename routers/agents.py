@@ -20,7 +20,7 @@ from database.engine import commit_or_500
 from database.general import SessionDep
 from database.provider.models import Router
 from middlewares.auth import get_current_user, require_admin
-from routers.common import delete_or_409, get_or_404
+from routers.common import delete_or_409, get_or_404, not_found
 
 router = APIRouter(
     prefix="/agents",
@@ -139,3 +139,24 @@ def delete_agent(
     except service.AgentGraphError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail()) from e
     delete_or_409(session, agent)
+
+
+@router.delete(
+    "/{agent_id}/sub_agents/{child_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Stop an agent from calling a sub-agent",
+)
+def remove_sub_agent(
+    agent_id: UUID,
+    child_id: UUID,
+    session: SessionDep,
+    _current_user: Annotated[User, Depends(require_admin)],
+) -> None:
+    """Delete the agent's links to the sub-agent; both agents stay."""
+    agent = get_or_404(session, Agent, agent_id)
+    links = [link for link in agent.sub_agents if link.child_agent_id == child_id]
+    if not links:
+        raise not_found("The agent doesn't call that sub-agent")
+    for link in links:
+        agent.sub_agents.remove(link)
+    commit_or_500(session, "remove sub-agent")

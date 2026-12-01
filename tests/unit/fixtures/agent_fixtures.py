@@ -31,6 +31,7 @@ def make_agent(session: Session) -> Callable[..., Agent]:
         description: str = "A mock agent for testing.",
         prompt: str = "This is a test agent.",
         type: AgentType = AgentType.Agent,
+        enabled: bool = True,
         **overrides: Any,
     ) -> Agent:
         agent = Agent(
@@ -41,7 +42,7 @@ def make_agent(session: Session) -> Callable[..., Agent]:
             description=description,
             router=router,
             router_id=router.id,
-            enabled=True,
+            enabled=enabled,
             type=type,
             **overrides,
         )
