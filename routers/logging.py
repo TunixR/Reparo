@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import raiseload
+from sqlalchemy.orm import load_only, raiseload
+from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import Session, SQLModel, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -19,6 +20,7 @@ from database.logging.models import (
     AgentGraphTrace,
     AgentGraphTraceRead,
     AgentTrace,
+    AgentTraceSummary,
     GUITrace,
     RecoveryContext,
     RobotException,
@@ -91,13 +93,16 @@ def _get_recovery_context_or_404(
 
 
 def _list_traces[T: (AgentTrace, GUITrace, ToolTrace)](
-    session: Session, trace: type[T], page: RecoveryPage
+    session: Session,
+    trace: type[T],
+    page: RecoveryPage,
+    *options: ExecutableOption,
 ) -> Sequence[T]:
     """A page of traces, newest first; only those of one recovery if given."""
     query = page.newest_first(
         _traces_of_recovery(trace, page.robot_exception_id), trace
     )
-    return session.exec(query).all()
+    return session.exec(query.options(*options)).all()
 
 
 def _delete(session: Session, row: SQLModel) -> None:
@@ -242,13 +247,22 @@ async def get_exception_ui_log(
     return StreamingResponse(iter([archive]), media_type="application/zip")
 
 
+_LOAD_SUMMARY_ONLY = load_only(
+    *(getattr(AgentTrace, name) for name in AgentTraceSummary.model_fields),
+    raiseload=True,
+)
+
+
 @router.get(
-    "/agent_traces", response_model=Sequence[AgentTrace], summary="List AgentTraces"
+    "/agent_traces",
+    response_model=Sequence[AgentTraceSummary],
+    summary="List AgentTraces",
 )
 def list_agent_traces(
     session: SessionDep, page: RecoveryPageQuery
 ) -> Sequence[AgentTrace]:
-    return _list_traces(session, AgentTrace, page)
+    """A page of agent trace summaries, newest first; only those of one recovery if given."""
+    return _list_traces(session, AgentTrace, page, _LOAD_SUMMARY_ONLY)
 
 
 @router.get(

@@ -149,6 +149,23 @@ def test_log_message_updates_trace_output_and_finished(engine: Engine):
     assert trace.messages == hook.messages
 
 
+def test_logging_messages_counts_them_on_the_trace(engine: Engine):
+    hook = AgentLoggingHook(agent_id=uuid4(), invocation_state={"inputs": {}})
+    hook.log_start(FakeBeforeInvocationEvent())
+    trace = _stored_trace(engine, hook.agent_trace_id)
+    assert trace is not None
+    assert trace.message_count == 0
+
+    for text in ("Hello", "Hi!", "Bye"):
+        hook.log_message(
+            FakeMessageAddedEvent({"role": "user", "content": [{"text": text}]})
+        )
+
+    trace = _stored_trace(engine, hook.agent_trace_id)
+    assert trace is not None
+    assert trace.message_count == 3
+
+
 def test_each_message_is_one_update_and_no_select(engine: Engine):
     hook = AgentLoggingHook(agent_id=uuid4(), invocation_state={"inputs": {}})
     hook.log_start(FakeBeforeInvocationEvent())
