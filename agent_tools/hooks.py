@@ -349,6 +349,10 @@ class AgentLoggingHook(HookProvider):
                     and (content := toolresult.get("content", None))
                 ):
                     for item in content:
-                        if item.get("image", None) and item["image"].get("uuid", None):
+                        if (
+                            item.get("image", None)
+                            and item["image"].get("uuid", None) == "<uuid_pending>"
+                        ):
                             item["image"]["uuid"] = str(gui_trace.screenshot_key)
+                            self.update_trace()
                             return
