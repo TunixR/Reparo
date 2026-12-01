@@ -4,6 +4,7 @@
 and downloaded the images concurrently; these tests pin that the output didn't change.
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -362,3 +363,33 @@ def test_the_agent_graph_trace_markdown_of_an_unknown_run_is_a_404(
     )
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_tool_traces_are_numbered_in_the_order_they_ran(
+    trace_tree: TraceTree, session: Session, export_session: Session
+):
+    gui_agent = session.get_one(Agent, _id(3))
+    tool = session.get_one(Tool, _id(4))
+    trace = _trace(
+        16,
+        gui_agent,
+        0,
+        [{"role": "assistant", "content": [{"text": "Hi"}], "timestamp": _stamp(0)}],
+    )
+    session.add(trace)
+    session.flush()
+    # Inserted latest first, so the rows come back out of time order; 61 and 62 tie.
+    for n, seconds in ((63, 2), (62, 1), (61, 1)):
+        session.add(_tool_trace(n, trace, tool, seconds))
+        session.flush()
+    session.commit()
+
+    loaded = AgentTrace.get_with_markdown_tree(export_session, _id(16))
+    assert loaded is not None
+    log = loaded.markdown_log(lambda _key: b"")
+
+    # (number, step) of each tool trace section, down the log.
+    sections = re.findall(
+        r"### Tool Trace (\d+):\n.*\n  - Input: \{'step': (\d+)\}", log
+    )
+    assert sections == [("0", "61"), ("1", "62"), ("2", "63")]
