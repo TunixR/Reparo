@@ -8,10 +8,19 @@ from fastapi.testclient import TestClient
 from httpx import Headers
 from sqlmodel import Session
 
-from database.agents.models import Agent, AgentCreate, AgentType, AgentUpdate
+from database.agents.models import (
+    Agent,
+    AgentCreate,
+    AgentTool,
+    AgentType,
+    AgentUpdate,
+    SubAgent,
+)
 from database.auth.models import User
 from database.logging.models import AgentTrace
 from database.provider.models import Router
+from database.tools.models import Tool
+from tests.unit.fixtures.agent_fixtures import LinkSubAgent
 from tests.unit.shared.auth_helpers import make_auth_headers
 from tests.unit.shared.gui_fakes import UITARS_PARSER
 
@@ -152,6 +161,164 @@ def test_agents_delete_of_an_agent_with_traces_keeps_both(
     session.expire_all()
     assert session.get(Agent, mock_agent.id) is not None
     assert session.get_one(AgentTrace, trace_id).agent_id == mock_agent.id
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_agents_delete_of_an_agent_with_tools_deletes_its_tool_links(
+    session: Session,
+    mock_admin: User,
+    mock_agent: Agent,
+    mock_tool: Tool,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    agent_id, tool_id = mock_agent.id, mock_tool.id
+    link = AgentTool(agent_id=agent_id, tool_id=tool_id, limit=None, required=False)
+    session.add(link)
+    session.commit()
+    link_id = link.id
+
+    response = client.delete(f"/agents/{agent_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    session.expire_all()
+    assert session.get(Agent, agent_id) is None
+    assert session.get(AgentTool, link_id) is None
+    assert session.get(Tool, tool_id) is not None
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_agents_delete_of_an_agent_with_sub_agents_deletes_its_links(
+    session: Session,
+    mock_admin: User,
+    make_agent: Callable[..., Agent],
+    mock_router: Router,
+    link_sub_agent: LinkSubAgent,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    agent_id = make_agent(router=mock_router, name="Gateway").id
+    child_id = make_agent(router=mock_router, name="Handler").id
+    link_id = link_sub_agent(agent_id, child_id)
+
+    response = client.delete(f"/agents/{agent_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    session.expire_all()
+    assert session.get(Agent, agent_id) is None
+    assert session.get(SubAgent, link_id) is None
+    assert session.get(Agent, child_id) is not None
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_agents_delete_of_an_enabled_sub_agent_is_refused_naming_its_callers(
+    session: Session,
+    mock_admin: User,
+    make_agent: Callable[..., Agent],
+    mock_router: Router,
+    link_sub_agent: LinkSubAgent,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    agent_id = make_agent(router=mock_router, name="Handler").id
+    zeta_id = make_agent(router=mock_router, name="Zeta").id
+    alpha_id = make_agent(router=mock_router, name="Alpha").id
+    link_ids = [
+        link_sub_agent(zeta_id, agent_id),
+        link_sub_agent(zeta_id, agent_id),
+        link_sub_agent(alpha_id, agent_id),
+    ]
+
+    response = client.delete(f"/agents/{agent_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert response.json()["detail"]["violations"] == [
+        "The agent 'Alpha' calls it as a sub-agent.",
+        "The agent 'Zeta' calls it as a sub-agent.",
+    ]
+    session.expire_all()
+    assert session.get(Agent, agent_id) is not None
+    assert all(session.get(SubAgent, link_id) for link_id in link_ids)
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_agents_delete_of_a_disabled_sub_agent_drops_its_links(
+    session: Session,
+    mock_admin: User,
+    make_agent: Callable[..., Agent],
+    mock_router: Router,
+    link_sub_agent: LinkSubAgent,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    parent_id = make_agent(router=mock_router, name="Gateway").id
+    agent_id = make_agent(router=mock_router, name="Retired", enabled=False).id
+    link_id = link_sub_agent(parent_id, agent_id)
+
+    response = client.delete(f"/agents/{agent_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    session.expire_all()
+    assert session.get(Agent, agent_id) is None
+    assert session.get(SubAgent, link_id) is None
+    assert session.get(Agent, parent_id) is not None
+
+
+@pytest.mark.usefixtures("foreign_keys")
+def test_agents_remove_sub_agent_deletes_its_links_only(
+    session: Session,
+    mock_admin: User,
+    make_agent: Callable[..., Agent],
+    mock_router: Router,
+    link_sub_agent: LinkSubAgent,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    parent_id = make_agent(router=mock_router, name="Gateway").id
+    child_id = make_agent(router=mock_router, name="Handler").id
+    other_id = make_agent(router=mock_router, name="Other").id
+    removed = [link_sub_agent(parent_id, child_id), link_sub_agent(parent_id, child_id)]
+    kept = link_sub_agent(parent_id, other_id)
+
+    response = client.delete(
+        f"/agents/{parent_id}/sub_agents/{child_id}", headers=headers
+    )
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    session.expire_all()
+    assert all(session.get(SubAgent, link_id) is None for link_id in removed)
+    assert session.get(SubAgent, kept) is not None
+    assert session.get(Agent, parent_id) is not None
+    assert session.get(Agent, child_id) is not None
+
+
+def test_agents_remove_sub_agent_it_does_not_call_is_not_found(
+    session: Session,
+    mock_admin: User,
+    make_agent: Callable[..., Agent],
+    mock_router: Router,
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_admin, session)
+    parent_id = make_agent(router=mock_router, name="Gateway").id
+    other_id = make_agent(router=mock_router, name="Other").id
+
+    response = client.delete(
+        f"/agents/{parent_id}/sub_agents/{other_id}", headers=headers
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["detail"] == "The agent doesn't call that sub-agent"
+
+
+def test_agents_remove_sub_agent_requires_admin(
+    session: Session, mock_user: User, mock_agent: Agent, client: TestClient
+):
+    headers = make_auth_headers(mock_user, session)
+    response = client.delete(
+        f"/agents/{mock_agent.id}/sub_agents/{uuid.uuid4()}", headers=headers
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN
 
 
 ##############################

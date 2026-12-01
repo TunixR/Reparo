@@ -152,9 +152,12 @@ class Agent(SQLModel, table=True):
         sa_relationship_kwargs={"lazy": "joined"},
     )
 
+    # An agent's tool and sub-agent links are its own configuration: they go with it.
     tools: list["AgentTool"] = Relationship(
         back_populates="agent",
         sa_relationship_kwargs={"lazy": "joined"},
+        cascade_delete=True,
+        passive_deletes=True,
     )
     sub_agents: list["SubAgent"] = Relationship(
         back_populates="parent_agent",
@@ -162,6 +165,15 @@ class Agent(SQLModel, table=True):
             "lazy": "joined",
             "foreign_keys": "SubAgent.parent_agent_id",
         },
+        cascade_delete=True,
+        passive_deletes=True,
+    )
+    # The SubAgent rows where this agent is the child, see `ensure_agent_deletable`.
+    # The ORM deletes them: the database refuses a delete that leaves them.
+    parent_links: list["SubAgent"] = Relationship(
+        back_populates="child_agent",
+        sa_relationship_kwargs={"foreign_keys": "SubAgent.child_agent_id"},
+        cascade_delete=True,
     )
 
     graph_nodes: list["AgentGraphNode"] = Relationship(  # noqa: F821 # pyright:ignore[reportUndefinedVariable]
@@ -207,6 +219,13 @@ class Agent(SQLModel, table=True):
     def get_sub_agents(self) -> list["Agent"]:
         """Return the list of sub-agents associated with the agent."""
         return [sa.child_agent for sa in self.sub_agents if sa.child_agent.enabled]
+
+    def remove_sub_agent(self, child_id: uuid.UUID) -> bool:
+        """Delete this agent's links to the agent ``child_id``; False if there were none."""
+        links = [link for link in self.sub_agents if link.child_agent_id == child_id]
+        for link in links:
+            self.sub_agents.remove(link)
+        return bool(links)
 
     def load_tree(self) -> None:
         """Load this agent and every agent below it, with their routers and tools.
@@ -488,6 +507,7 @@ class SubAgent(SQLModel, table=True):
     )
     parent_agent_id: uuid.UUID = Field(
         foreign_key="agent.id",
+        ondelete="CASCADE",
         description="Foreign key to the parent agent.",
     )
     parent_agent: Agent = Relationship(
@@ -502,6 +522,7 @@ class SubAgent(SQLModel, table=True):
         description="Foreign key to the child agent.",
     )
     child_agent: Agent = Relationship(
+        back_populates="parent_links",
         sa_relationship_kwargs={
             "lazy": "joined",
             "foreign_keys": "SubAgent.child_agent_id",
@@ -527,6 +548,7 @@ class AgentTool(SQLModel, table=True):
     )
     agent_id: uuid.UUID = Field(
         foreign_key="agent.id",
+        ondelete="CASCADE",
         description="Foreign key to the agent.",
     )
     agent: Agent = Relationship(

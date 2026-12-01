@@ -12,7 +12,7 @@ from sqlmodel import Session
 import database.agents.behaviours.default as default_behaviour
 from database.agent_graphs.runner import AGENT_GRAPH_CONTEXT_KEY, AgentGraphContext
 from database.agents.behaviours import DefaultAgent, behaviour_of
-from database.agents.models import Agent, AgentType
+from database.agents.models import Agent, AgentType, SubAgent
 from database.agents.specs import FieldSpec, OutputModelSpec, build_output_model
 from database.provider.models import Router
 from tests.unit.fixtures.agent_graph_fixtures import MakeAgentGraph, Node
@@ -31,6 +31,7 @@ def make_agent(session: Session) -> Callable[..., Agent]:
         description: str = "A mock agent for testing.",
         prompt: str = "This is a test agent.",
         type: AgentType = AgentType.Agent,
+        enabled: bool = True,
         **overrides: Any,
     ) -> Agent:
         agent = Agent(
@@ -41,7 +42,7 @@ def make_agent(session: Session) -> Callable[..., Agent]:
             description=description,
             router=router,
             router_id=router.id,
-            enabled=True,
+            enabled=enabled,
             type=type,
             **overrides,
         )
@@ -51,6 +52,21 @@ def make_agent(session: Session) -> Callable[..., Agent]:
         return agent
 
     return _make_agent
+
+
+type LinkSubAgent = Callable[[uuid.UUID, uuid.UUID], uuid.UUID]
+"""Persists a link from a parent agent to a child agent and returns its id."""
+
+
+@pytest.fixture
+def link_sub_agent(session: Session) -> LinkSubAgent:
+    def _link(parent_id: uuid.UUID, child_id: uuid.UUID) -> uuid.UUID:
+        link = SubAgent(parent_agent_id=parent_id, child_agent_id=child_id)
+        session.add(link)
+        session.commit()
+        return link.id
+
+    return _link
 
 
 @pytest.fixture

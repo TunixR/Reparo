@@ -57,8 +57,8 @@ MAX_NODE_EXECUTIONS = 100
 
 @dataclass(slots=True)
 class AgentGraphError(Exception):
-    """A rejected write to an agent graph, or to an agent that graphs use: why, each
-    broken rule with its fix, and the graphs involved."""
+    """A rejected write to an agent graph, or to an agent that graphs or other agents
+    use: why, each broken rule with its fix, and the graphs involved."""
 
     status_code: int
     message: str
@@ -221,7 +221,11 @@ def update_agent(
 
 
 def ensure_agent_deletable(session: Session, agent: Agent) -> None:
-    """Reject deleting ``agent`` while a graph, enabled or a draft, has a node that runs it."""
+    """Reject deleting ``agent`` while a graph, enabled or a draft, has a node that runs
+    it, or while it is enabled and other agents call it as a sub-agent.
+
+    A disabled sub-agent is one its parents already skip, so its links go with it.
+    """
     graphs = _graphs_using(session, agent, enabled_only=False)
     if graphs:
         raise _in_use(
@@ -230,6 +234,23 @@ def ensure_agent_deletable(session: Session, agent: Agent) -> None:
             graphs,
             kind="agent graph",
         )
+    parents = _parents_of(agent) if agent.enabled else []
+    if parents:
+        raise AgentGraphError(
+            status.HTTP_409_CONFLICT,
+            f"The agent '{agent.name}' is a sub-agent of other agents; remove it "
+            "from them, or disable it, first.",
+            [
+                f"The agent '{parent.name}' calls it as a sub-agent."
+                for parent in parents
+            ],
+        )
+
+
+def _parents_of(agent: Agent) -> list[Agent]:
+    """The agents that call ``agent`` as a sub-agent, by name."""
+    parents = {link.parent_agent.id: link.parent_agent for link in agent.parent_links}
+    return sorted(parents.values(), key=lambda parent: parent.name)
 
 
 def _contract(agent: Agent) -> tuple[object, ...]:
