@@ -142,7 +142,11 @@ class AgentTrace(SQLModel, table=True):
         sa_relationship_kwargs={"foreign_keys": "SubAgentTrace.parent_trace_id"},
     )
 
-    tool_traces: list["ToolTrace"] = Relationship(back_populates="agent_trace")
+    # In the order they ran: the markdown log numbers them by position.
+    tool_traces: list["ToolTrace"] = Relationship(
+        back_populates="agent_trace",
+        sa_relationship_kwargs={"order_by": "[ToolTrace.created_at, ToolTrace.id]"},
+    )
 
     inputs: dict[str, Any] = Field(
         sa_type=JSONB,
