@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 import httpx
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from database.provider import models
@@ -198,3 +199,45 @@ async def test_router_cost_is_in_dollars_priced_by_the_openrouter_catalogue(
     assert await unlisted.get_conversation_cost(10_000, 2_000) == -1.0
     assert await vllm.get_conversation_cost(10_000, 2_000) == -1.0
     assert fetched == [httpx.URL(OPENROUTER_MODELS_URL)]
+
+
+@pytest.mark.asyncio
+async def test_zero_router_rates_price_a_run_at_nothing_rather_than_unknown(
+    make_router: Callable[..., Router],
+):
+    free = make_router(
+        provider_type=Router.Provider.VLLM, input_rate=0.0, output_rate=0.0
+    )
+
+    assert await free.get_conversation_cost(10_000, 2_000) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("provider_type", "input_rate", "output_rate"),
+    [
+        (Router.Provider.OPENAI, 1.0, None),
+        (Router.Provider.OPENAI, None, 1.0),
+        (Router.Provider.OPENAI, -1.0, 1.0),
+        (Router.Provider.OPENAI, 1.0, -1.0),
+        (Router.Provider.OPENROUTER, 1.0, 1.0),
+    ],
+    ids=[
+        "input only",
+        "output only",
+        "negative input",
+        "negative output",
+        "openrouter",
+    ],
+)
+def test_the_database_rejects_router_rates_that_are_lone_negative_or_on_openrouter(
+    make_router: Callable[..., Router],
+    session: Session,
+    provider_type: Router.Provider,
+    input_rate: float | None,
+    output_rate: float | None,
+):
+    with pytest.raises(IntegrityError):
+        _ = make_router(
+            provider_type=provider_type, input_rate=input_rate, output_rate=output_rate
+        )
+    session.rollback()

@@ -19,7 +19,7 @@ from observability.events import brief, error_type, log_event
 logger = logging.getLogger(__name__)
 
 type Rates = tuple[float, float]
-"""Prompt and completion prices of a model, in dollars per million tokens."""
+"""Input and output prices of a model, in dollars per million tokens."""
 
 TOKENS_PER_RATE = 1_000_000
 """The number of tokens a rate prices: rates are in dollars per million tokens."""

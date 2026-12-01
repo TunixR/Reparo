@@ -262,8 +262,9 @@ backbone used to map coordinates. Every agent points at one router; an agent tha
 a vision-capable router. Routers are seeded per role (`text`, `grounding`, ...) from
 `routers.json`, and agents name the role they use. Each role's model comes from the `PROVIDER_*`
 settings, and its provider, endpoint and key come from `ROUTER_<ROLE>_*` or the `PROVIDER*` defaults.
-Routers are managed through `routers/provider.py`. OpenRouter routers also price a conversation from
-its token usage; other providers report the cost as unknown (-1).
+Routers are managed through `routers/provider.py`. A conversation is priced from its token usage: an
+OpenRouter router by OpenRouter's catalogue, any other router by the rates an administrator set
+on it, or as unknown (-1) when it has none.
 
 ## 6. Trace logging and artifacts
 

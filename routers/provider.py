@@ -15,6 +15,7 @@ from database.provider.models import (
     RouterCreate,
     RouterPublic,
     RouterUpdate,
+    check_router_rates,
 )
 from middlewares.auth import get_current_user, require_admin
 from routers.common import delete_or_409, get_or_404
@@ -50,6 +51,18 @@ def _validate_capabilities_against_agents(
             ) from e
 
 
+def _check_rates(router_obj: Router) -> None:
+    """Reject router rates the router would end up with that break the pricing rule."""
+    try:
+        check_router_rates(
+            router_obj.provider_type, router_obj.input_rate, router_obj.output_rate
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)
+        ) from e
+
+
 def _save_changes(
     session: Session, router_obj: Router, changes: Mapping[str, object]
 ) -> RouterPublic:
@@ -57,6 +70,7 @@ def _save_changes(
     for field, value in changes.items():
         setattr(router_obj, field, value)
     router_obj.normalize_vision_backbone()
+    _check_rates(router_obj)
     router_obj.updated_at = datetime.now(UTC)
 
     session.add(router_obj)
@@ -98,6 +112,7 @@ def create_router(
     _current_user: Annotated[User, Depends(require_admin)],
 ) -> RouterPublic:
     router_obj = Router(**payload.model_dump())
+    _check_rates(router_obj)
     session.add(router_obj)
     commit_or_500(session, "create router")
     session.refresh(router_obj)
@@ -143,7 +158,7 @@ def update_router(
             payload.capabilities,
             router_obj.model_name if new_name is None else new_name,
         )
-    return _save_changes(session, router_obj, payload.model_dump(exclude_none=True))
+    return _save_changes(session, router_obj, payload.changes())
 
 
 @router.delete(

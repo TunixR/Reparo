@@ -79,6 +79,28 @@ async def test_usage_is_reported_when_the_second_invocation_fails(
 
 
 @pytest.mark.asyncio
+async def test_a_run_on_a_vllm_router_with_router_rates_records_its_cost(
+    scripted_agent: ScriptedAgent,
+    entry_point: EntryPoint,
+    mock_router: Router,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    mock_router.provider_type = Router.Provider.VLLM
+    mock_router.input_rate, mock_router.output_rate = 3.0, 15.0
+    caplog.set_level(logging.INFO)
+    agent, model = scripted_agent(
+        "Looked at the robot.",
+        ToolCall("ScriptedReport", {"done": True}),
+        usage=(10_000, 2_000),
+    )
+
+    _ = await entry_point(agent, {"websocket": None}, {"task": "Recover the robot"})
+
+    # Per call, 10,000 tokens at $3/M plus 2,000 tokens at $15/M: $0.03 + $0.03.
+    assert _usage_event(caplog)["agent.cost"] == pytest.approx(0.06 * model.calls)
+
+
+@pytest.mark.asyncio
 async def test_a_run_cancelled_while_pricing_still_finishes_its_trace() -> None:
     pricing = asyncio.Event()
 
