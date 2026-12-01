@@ -34,6 +34,7 @@ from database.logging.models import (
 )
 from database.provider.models import Router
 from database.tools.models import Tool
+from settings import S3_BUCKET
 from tests.unit.shared.auth_helpers import Headers
 from tests.unit.shared.mock_s3 import MockS3Client
 
@@ -279,11 +280,11 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
     bulk_download = MockS3Client.bulk_download_bytes
 
-    async def record(keys: list[str], bucket: str = "mock-bucket") -> dict[str, bytes]:
+    async def record(keys: list[str], bucket: str = S3_BUCKET) -> dict[str, bytes]:
         calls.append(keys)
         return await bulk_download(keys, bucket)
 
-    async def forbidden(key: str, bucket: str = "mock-bucket") -> bytes:
+    async def forbidden(key: str, bucket: str = S3_BUCKET) -> bytes:
         raise AssertionError(f"downloaded {key} from {bucket} alone")
 
     monkeypatch.setattr(MockS3Client, "bulk_download_bytes", staticmethod(record))

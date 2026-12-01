@@ -8,23 +8,6 @@ from s3.utils import S3Client
 from settings import S3_BUCKET, S3_URL
 
 
-async def _ensure_bucket_exists() -> None:
-    """
-    Ensure the S3 bucket exists, creating it if necessary.
-    """
-    async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
-        try:
-            await s3c.head_bucket(Bucket=S3_BUCKET)
-        except bex.ClientError as e:
-            # Try to create the bucket if it doesn't exist.
-            # For us-east-1, CreateBucketConfiguration should be omitted.
-            error_code = e.response.get("Error", {}).get("Code", "")
-            if error_code in {"404", "NoSuchBucket", "NotFound"}:
-                await s3c.create_bucket(Bucket=S3_BUCKET)
-            else:
-                raise
-
-
 @pytest_asyncio.fixture(scope="module", autouse=True)
 async def s3_ready():
     """
@@ -34,18 +17,10 @@ async def s3_ready():
       - Skips tests if S3 is not reachable.
     """
     try:
-        async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
-            # Basic connectivity check
-            await s3c.list_buckets()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"S3 integration tests skipped (cannot connect to {S3_URL}): {e}")
-
-    # If connectivity works, ensure the bucket is present
-    try:
-        await _ensure_bucket_exists()
+        _ = await S3Client.ensure_bucket()
     except Exception as e:  # noqa: BLE001
         pytest.skip(
-            f"S3 integration tests skipped (cannot ensure bucket {S3_BUCKET}): {e}"
+            f"S3 integration tests skipped (cannot ensure bucket {S3_BUCKET} at {S3_URL}): {e}"
         )
 
     yield

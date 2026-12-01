@@ -19,7 +19,7 @@ def _cascade_delete_gui_trace_screenshot(_, __: Any, target: GUITrace):  # pyrig
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        asyncio.run(S3Client.delete_object(target.screenshot_key))
+        S3Client.delete_object_blocking(target.screenshot_key)
     else:
         task = loop.create_task(S3Client.delete_object(target.screenshot_key))
         _screenshot_deletions.add(task)

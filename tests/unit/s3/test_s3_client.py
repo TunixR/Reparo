@@ -1,13 +1,19 @@
-"""The S3 client: one client per app, reused by every call, and concurrent bulk downloads."""
+"""The S3 client: the app's one client, the sessions of other threads, blocking deletes,
+and the download limit."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 
+from database.logging import orm_events
+from database.logging.models import AgentTrace, GUITrace
 from main import app
 from s3 import utils as s3_utils
 from s3.utils import S3Client
@@ -44,6 +50,10 @@ class _FakeS3:
     async def put_object(self, Bucket: str, Key: str, Body: bytes, ContentType: str):
         del Bucket, ContentType
         self.objects[Key] = Body
+
+    async def delete_object(self, Bucket: str, Key: str) -> None:
+        del Bucket
+        del self.objects[Key]
 
 
 class _FakeSession:
@@ -133,6 +143,97 @@ def test_a_client_opened_on_another_event_loop_is_not_reused(fake_s3: _FakeS3):
     assert _FakeSession.clients_opened == 2
 
 
+def _in_thread[T](run: Callable[[], T]) -> T:
+    """``run``'s result, run in a new thread."""
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        return thread.submit(run).result()
+
+
+def test_each_thread_builds_its_clients_from_a_session_of_its_own(fake_s3: _FakeS3):
+    fake_s3.objects["k"] = b"bytes"
+
+    def download_twice() -> None:
+        for _ in range(2):
+            assert asyncio.run(S3Client.download_bytes("k")) == b"bytes"
+
+    _in_thread(download_twice)
+    _in_thread(download_twice)
+
+    assert _FakeSession.sessions == 2
+    assert _FakeSession.clients_opened == 4
+
+
+@pytest.fixture
+def app_loop(fake_s3: _FakeS3) -> Iterator[asyncio.AbstractEventLoop]:
+    """An event loop running in a thread of its own, as the app's does, with the client open."""
+    del fake_s3
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever)
+    thread.start()
+    asyncio.run_coroutine_threadsafe(S3Client.open(), loop).result()
+    yield loop
+    asyncio.run_coroutine_threadsafe(S3Client.close(), loop).result()
+    _ = loop.call_soon_threadsafe(loop.stop)
+    thread.join()
+    loop.close()
+
+
+def test_a_blocking_delete_runs_on_the_app_loop_while_its_client_is_open(
+    fake_s3: _FakeS3, app_loop: asyncio.AbstractEventLoop
+):
+    del app_loop
+    fake_s3.objects["k"] = b"bytes"
+
+    _in_thread(lambda: S3Client.delete_object_blocking("k"))
+
+    assert fake_s3.objects == {}
+    assert (_FakeSession.sessions, _FakeSession.clients_opened) == (1, 1)
+
+
+def test_a_blocking_delete_uses_a_client_of_its_own_when_no_app_loop_runs(
+    fake_s3: _FakeS3,
+):
+    fake_s3.objects["k"] = b"bytes"
+    asyncio.run(S3Client.open())  # Its loop is closed once `asyncio.run` returns.
+
+    _in_thread(lambda: S3Client.delete_object_blocking("k"))
+
+    assert fake_s3.objects == {}
+    assert (_FakeSession.sessions, _FakeSession.clients_opened) == (2, 2)
+
+
+@pytest.mark.usefixtures("app_loop")
+def test_a_blocking_delete_raises_the_error_of_the_delete_in_the_calling_thread():
+    with pytest.raises(KeyError, match="missing"):
+        _in_thread(lambda: S3Client.delete_object_blocking("missing"))
+
+
+@pytest.mark.usefixtures("fake_s3")
+@pytest.mark.asyncio
+async def test_a_blocking_delete_refuses_to_wait_on_a_running_loop():
+    with pytest.raises(RuntimeError, match="running loop"):
+        S3Client.delete_object_blocking("k")
+
+
+@pytest.mark.usefixtures("app_loop")
+def test_a_gui_trace_deleted_from_sync_code_loses_its_screenshot_through_the_app_client(
+    fake_s3: _FakeS3,
+    monkeypatch: pytest.MonkeyPatch,
+    session: Session,
+    make_gui_trace: Callable[..., GUITrace],
+    mock_agent_trace: AgentTrace,
+):
+    monkeypatch.setattr(orm_events, "S3Client", S3Client)  # Not the autouse mock.
+    fake_s3.objects["screenshot-1"] = b"jpeg"
+    gui_trace = make_gui_trace(agent_trace=mock_agent_trace)
+
+    session.delete(gui_trace)
+    session.commit()
+
+    assert fake_s3.objects == {}
+    assert _FakeSession.clients_opened == 1
+
+
 @pytest.mark.asyncio
 async def test_bulk_download_overlaps_up_to_the_limit_and_keeps_the_key_order(
     fake_s3: _FakeS3,
@@ -147,6 +248,26 @@ async def test_bulk_download_overlaps_up_to_the_limit_and_keeps_the_key_order(
     assert fake_s3.max_in_flight == S3_MAX_CONCURRENT_DOWNLOADS
     assert list(downloaded) == keys
     assert all(downloaded[key] == key.encode() for key in keys)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_bulk_downloads_on_the_open_client_share_the_limit(
+    fake_s3: _FakeS3,
+):
+    fake_s3.delay = 0.01
+    keys = [f"key-{i}" for i in range(4 * S3_MAX_CONCURRENT_DOWNLOADS)]
+    for key in keys:
+        fake_s3.objects[key] = key.encode()
+    half = len(keys) // 2
+    await S3Client.open()
+
+    _ = await asyncio.gather(
+        S3Client.bulk_download_bytes(keys[:half]),
+        S3Client.bulk_download_bytes(keys[half:]),
+    )
+
+    assert fake_s3.max_in_flight == S3_MAX_CONCURRENT_DOWNLOADS
+    await S3Client.close()
 
 
 @pytest.mark.asyncio

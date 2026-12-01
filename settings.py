@@ -19,9 +19,9 @@ POSTGRES_MAX_OVERFLOW = int(os.getenv("POSTGRES_MAX_OVERFLOW") or "10")
 POSTGRES_POOL_TIMEOUT = float(os.getenv("POSTGRES_POOL_TIMEOUT") or "30")
 POSTGRES_POOL_RECYCLE = int(os.getenv("POSTGRES_POOL_RECYCLE") or "-1")
 
-# The app's shared S3 client (s3/utils.py). Keep the downloads one bulk download runs at
-# once below the pool, so that a few exports and the screenshot uploads of running
-# recoveries can share the client.
+# The app's shared S3 client (s3/utils.py). Keep the downloads all its calls run at once
+# below the pool, so that the screenshot uploads of running recoveries always find a
+# connection while exports download.
 S3_POOL_CONNECTIONS = int(os.getenv("S3_POOL_CONNECTIONS") or "32")
 S3_MAX_CONCURRENT_DOWNLOADS = int(os.getenv("S3_MAX_CONCURRENT_DOWNLOADS") or "8")
 
