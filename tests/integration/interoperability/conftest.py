@@ -15,7 +15,6 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass
 
-import botocore.exceptions as bex
 import pytest
 import pytest_asyncio
 from sqlalchemy import Engine, create_engine
@@ -134,11 +133,7 @@ def pg_engine() -> Iterator[Engine]:
 @pytest_asyncio.fixture
 async def s3_bucket() -> AsyncIterator[str]:
     try:
-        async with S3Client._client() as s3c:  # pyright: ignore[reportGeneralTypeIssues,reportPrivateUsage]
-            try:
-                await s3c.head_bucket(Bucket=settings.S3_BUCKET)
-            except bex.ClientError:
-                await s3c.create_bucket(Bucket=settings.S3_BUCKET)
+        _ = await S3Client.ensure_bucket(settings.S3_BUCKET)
     except Exception as exc:  # noqa: BLE001 - any failure means "no S3 here"
         pytest.skip(f"S3 not reachable at {settings.S3_URL}: {exc}")
     yield settings.S3_BUCKET

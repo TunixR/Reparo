@@ -190,6 +190,7 @@ Log events:
 | `recovery.eval_invalid` | WARN | `error.type` |
 | `gui.action_retry` | WARN | `gui.action.iteration`, `error.type`, `exception.message` |
 | `gui.max_actions_exceeded` | WARN | `gui.task.max_actions` |
+| `gui.screenshot_delete_failed` | WARN | `gui.screenshot.keys` left in S3, `error.type`, `exception.message` (bounded); their GUI traces' deletion was committed, so the objects are orphaned until removed by hand |
 | `agent.usage` | INFO | `agent.id`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `agent.cost` |
 | `pricing.fetch_failed` | WARN | `error.type`, `exception.message` (bounded); costs use the last fetched prices, or are unknown (`-1`) until a retry succeeds |
 | `agent_graph.condition_error` | WARN | `agent_graph.id`, `agent_graph.edge.id`, `error.type`, `exception.message` (bounded); the edge isn't followed |

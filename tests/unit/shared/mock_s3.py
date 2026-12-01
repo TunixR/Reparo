@@ -1,6 +1,7 @@
 from typing import Any, override
 
-from s3.utils import S3Client
+from s3.utils import S3Client, S3DeleteError
+from settings import S3_BUCKET
 
 _STORE: dict[str, Any] = {}
 
@@ -13,7 +14,7 @@ class MockS3Client(S3Client):
     @staticmethod
     @override
     async def upload_bytes(
-        file_bytes: bytes, content_type: str, bucket: str = "mock-bucket"
+        file_bytes: bytes, content_type: str, bucket: str = S3_BUCKET
     ) -> str:
         key = str(len(_STORE) + 1)
         _STORE[key] = {
@@ -25,14 +26,14 @@ class MockS3Client(S3Client):
 
     @staticmethod
     @override
-    async def download_bytes(key: str, bucket: str = "mock-bucket") -> bytes:
+    async def download_bytes(key: str, bucket: str = S3_BUCKET) -> bytes:
         if key in _STORE and _STORE[key]["bucket"] == bucket:
             return _STORE[key]["bytes"]
         raise KeyError(f"Key {key} not found in bucket {bucket}.")
 
     @staticmethod
     @override
-    async def delete_object(key: str, bucket: str = "mock-bucket") -> None:
+    async def delete_object(key: str, bucket: str = S3_BUCKET) -> None:
         if key in _STORE and _STORE[key]["bucket"] == bucket:
             del _STORE[key]
         else:
@@ -41,7 +42,7 @@ class MockS3Client(S3Client):
     @staticmethod
     @override
     async def bulk_download_bytes(
-        keys: list[str], bucket: str = "mock-bucket"
+        keys: list[str], bucket: str = S3_BUCKET
     ) -> dict[str, bytes]:
         result: dict[str, bytes] = {}
         for key in keys:
@@ -50,3 +51,12 @@ class MockS3Client(S3Client):
             else:
                 raise KeyError(f"Key {key} not found in bucket {bucket}.")
         return result
+
+    @staticmethod
+    @override
+    async def bulk_delete_objects(keys: list[str], bucket: str = S3_BUCKET) -> None:
+        kept = [key for key in keys if _STORE.get(key, {}).get("bucket") != bucket]
+        for key in set(keys) - set(kept):
+            del _STORE[key]
+        if kept:
+            raise S3DeleteError(kept)

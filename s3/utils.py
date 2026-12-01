@@ -1,8 +1,11 @@
 import asyncio
+import threading
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import Future
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import batched
 from typing import Any
 
 import aioboto3
@@ -18,30 +21,70 @@ from settings import (
     S3_URL,
 )
 
+# The most keys one DeleteObjects request takes.
+_MAX_KEYS_PER_DELETE = 1000
+
+
+class S3DeleteError(Exception):
+    """S3 kept some of the objects a bulk delete asked it to delete."""
+
+    def __init__(self, keys: list[str]) -> None:
+        super().__init__(f"S3 kept {len(keys)} of the objects it was asked to delete.")
+        self.keys = keys
+
+
+@dataclass
+class _LimitedClient:
+    """An S3 client, and the semaphore that caps the downloads all its calls run at once."""
+
+    s3: Any  # aioboto3 ships no type stubs for its clients.
+    downloads: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(S3_MAX_CONCURRENT_DOWNLOADS)
+    )
+
 
 @dataclass
 class _SharedClient:
     """The client the app opened, and the event loop its connections belong to."""
 
     loop: asyncio.AbstractEventLoop
-    client: Any  # aioboto3 ships no type stubs for its clients.
+    client: _LimitedClient
     exit_stack: AsyncExitStack
+
+
+class _ThreadSession(threading.local):
+    """A thread's own session: sessions aren't thread-safe."""
+
+    session: aioboto3.Session | None = None
 
 
 @dataclass
 class _Clients:
-    session: aioboto3.Session | None = None
+    thread: _ThreadSession = field(default_factory=_ThreadSession)
     shared: _SharedClient | None = None
 
 
 _clients = _Clients()
+_background_deletes: set[Future[None]] = set()
+
+
+def _background_loop() -> asyncio.AbstractEventLoop | None:
+    """The loop work started from sync code runs on: this thread's, if it runs one,
+    else the app's while it runs."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        shared = _clients.shared
+        if shared is not None and shared.loop.is_running():
+            return shared.loop
+        return None
 
 
 def _new_client() -> Any:  # aioboto3 ships no type stubs for its clients.
-    """A client context of the process's session, which loads the S3 model once."""
-    if _clients.session is None:
-        _clients.session = aioboto3.Session()
-    return _clients.session.client(
+    """A client context of this thread's session, which loads the S3 model once."""
+    if _clients.thread.session is None:
+        _clients.thread.session = aioboto3.Session()
+    return _clients.thread.session.client(
         "s3",
         endpoint_url=S3_URL,
         aws_access_key_id=AWS_ACCESS_KEY_ID,
@@ -65,7 +108,9 @@ class S3Client:
         exit_stack = AsyncExitStack()
         client = await exit_stack.enter_async_context(_new_client())
         _clients.shared = _SharedClient(
-            loop=asyncio.get_running_loop(), client=client, exit_stack=exit_stack
+            loop=asyncio.get_running_loop(),
+            client=_LimitedClient(client),
+            exit_stack=exit_stack,
         )
 
     @staticmethod
@@ -77,13 +122,15 @@ class S3Client:
 
     @staticmethod
     @asynccontextmanager
-    async def _client() -> AsyncIterator[Any]:
+    async def _client() -> AsyncIterator[_LimitedClient]:
+        """The open client on its own loop, so its downloads share one limit;
+        elsewhere a client, and a limit, of the call's own."""
         shared = _clients.shared
         if shared is not None and shared.loop is asyncio.get_running_loop():
             yield shared.client
             return
         async with _new_client() as client:
-            yield client
+            yield _LimitedClient(client)
 
     @staticmethod
     async def ensure_bucket(bucket: str = S3_BUCKET) -> bool:
@@ -93,18 +140,19 @@ class S3Client:
         Returns:
             bool: True if the bucket was created, False if it already existed.
         """
-        async with S3Client._client() as s3_client:
+        async with S3Client._client() as client:
             try:
-                await s3_client.head_bucket(Bucket=bucket)
+                await client.s3.head_bucket(Bucket=bucket)
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") not in (
                     "404",
                     "NoSuchBucket",
+                    "NotFound",
                 ):
                     raise
             else:
                 return False
-            await s3_client.create_bucket(Bucket=bucket)
+            await client.s3.create_bucket(Bucket=bucket)
         return True
 
     @staticmethod
@@ -122,8 +170,8 @@ class S3Client:
             str: The S3 key of the uploaded file.
         """
         key = str(uuid.uuid4())
-        async with S3Client._client() as s3_client:
-            await s3_client.put_object(
+        async with S3Client._client() as client:
+            await client.s3.put_object(
                 Bucket=bucket, Key=key, Body=file_bytes, ContentType=content_type
             )
         return key
@@ -139,16 +187,16 @@ class S3Client:
         Returns:
             bytes: The downloaded file bytes.
         """
-        async with S3Client._client() as s3_client:
-            return await _get_object_bytes(s3_client, bucket, key)
+        async with S3Client._client() as client:
+            return await _get_object_bytes(client, bucket, key)
 
     @staticmethod
     async def bulk_download_bytes(
         keys: list[str], bucket: str = S3_BUCKET
     ) -> dict[str, bytes]:
         """
-        Downloads multiple files from the specified S3 bucket using the given keys,
-        `S3_MAX_CONCURRENT_DOWNLOADS` at a time.
+        Downloads multiple files from the specified S3 bucket using the given keys.
+        The app's downloads share `S3_MAX_CONCURRENT_DOWNLOADS` at a time.
 
         Args:
             keys (list[str]): The S3 keys of the files to download.
@@ -162,16 +210,11 @@ class S3Client:
         unique_keys = list(dict.fromkeys(keys))
         if not unique_keys:
             return {}
-        slots = asyncio.Semaphore(S3_MAX_CONCURRENT_DOWNLOADS)
-        async with S3Client._client() as s3_client:
-
-            async def download(key: str) -> bytes:
-                async with slots:
-                    return await _get_object_bytes(s3_client, bucket, key)
-
+        async with S3Client._client() as client:
             # Every download finishes before the client can close, failed or not.
             results = await asyncio.gather(
-                *(download(key) for key in unique_keys), return_exceptions=True
+                *(_get_object_bytes(client, bucket, key) for key in unique_keys),
+                return_exceptions=True,
             )
         downloaded: dict[str, bytes] = {}
         for key, result in zip(unique_keys, results, strict=True):
@@ -189,8 +232,41 @@ class S3Client:
             key (str): The S3 key of the file to delete.
             bucket (str): The S3 bucket to delete from. Defaults to S3_BUCKET.
         """
-        async with S3Client._client() as s3_client:
-            await s3_client.delete_object(Bucket=bucket, Key=key)
+        async with S3Client._client() as client:
+            await client.s3.delete_object(Bucket=bucket, Key=key)
+
+    @classmethod
+    def start_bulk_delete(
+        cls, keys: list[str], bucket: str = S3_BUCKET
+    ) -> Future[None]:
+        """Start `bulk_delete_objects` from sync code, without waiting for it.
+
+        On a running loop, the delete runs on that loop once the caller returns. In a
+        thread with none, such as those of the sync endpoints, it runs on the app's loop
+        while the app's client is open, so no thread builds a client of its own. With
+        neither, nothing would run it later, so it runs here, on a loop of its own with
+        a client of this thread's session.
+
+        Returns:
+            The delete's future: a failure ends up there, not in the caller.
+        """
+        loop = _background_loop()
+        if loop is None:
+            done: Future[None] = Future()
+            try:
+                asyncio.run(cls.bulk_delete_objects(keys, bucket))
+            except Exception as exc:  # noqa: BLE001 - it belongs to the future.
+                done.set_exception(exc)
+            else:
+                done.set_result(None)
+            return done
+        deleting = asyncio.run_coroutine_threadsafe(
+            cls.bulk_delete_objects(keys, bucket), loop
+        )
+        # The loop keeps only weak references to its tasks; the future holds this one.
+        _background_deletes.add(deleting)
+        deleting.add_done_callback(_background_deletes.discard)
+        return deleting
 
     @staticmethod
     async def bulk_delete_objects(keys: list[str], bucket: str = S3_BUCKET) -> None:
@@ -200,12 +276,25 @@ class S3Client:
         Args:
             keys (list[str]): The S3 keys of the files to delete.
             bucket (str): The S3 bucket to delete from. Defaults to S3_BUCKET.
+        Raises:
+            S3DeleteError: with the keys S3 kept, once every request ran. S3 reports
+                them in its response instead of failing the request.
         """
-        objects = [{"Key": key} for key in keys]
-        async with S3Client._client() as s3_client:
-            await s3_client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+        if not keys:
+            return
+        kept: list[str] = []
+        async with S3Client._client() as client:
+            for chunk in batched(keys, _MAX_KEYS_PER_DELETE):
+                objects = [{"Key": key} for key in chunk]
+                response = await client.s3.delete_objects(
+                    Bucket=bucket, Delete={"Objects": objects, "Quiet": True}
+                )
+                kept += [error["Key"] for error in response.get("Errors", [])]
+        if kept:
+            raise S3DeleteError(kept)
 
 
-async def _get_object_bytes(s3_client: Any, bucket: str, key: str) -> bytes:
-    obj = await s3_client.get_object(Bucket=bucket, Key=key)
-    return await obj["Body"].read()
+async def _get_object_bytes(client: _LimitedClient, bucket: str, key: str) -> bytes:
+    async with client.downloads:
+        obj = await client.s3.get_object(Bucket=bucket, Key=key)
+        return await obj["Body"].read()
