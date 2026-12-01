@@ -343,6 +343,53 @@ async def test_logging_delete_agent_trace_deletes_its_gui_traces(
             _ = await MockS3Client.download_bytes(key)
 
 
+@pytest.mark.usefixtures("foreign_keys")
+def test_logging_delete_agent_trace_deletes_its_tool_traces(
+    session: Session,
+    mock_user: User,
+    mock_agent_trace: AgentTrace,
+    mock_tool: Tool,
+    make_tool_trace: Callable[..., ToolTrace],
+    client: TestClient,
+):
+    headers = make_auth_headers(mock_user, session)
+    tool_trace = make_tool_trace(agent_trace=mock_agent_trace, tool=mock_tool)
+
+    response = client.delete(
+        f"/logging/agent_traces/{mock_agent_trace.id}", headers=headers
+    )
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    response = client.get(f"/logging/tool_traces/{tool_trace.id}", headers=headers)
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.usefixtures("foreign_keys")
+@pytest.mark.parametrize("deletes_parent", [True, False], ids=["parent", "child"])
+def test_logging_delete_agent_trace_unlinks_its_sub_agent_trace(
+    session: Session,
+    mock_user: User,
+    mock_agent: Agent,
+    make_agent_trace: Callable[..., AgentTrace],
+    make_sub_agent_trace: Callable[..., SubAgentTrace],
+    client: TestClient,
+    deletes_parent: bool,
+):
+    headers = make_auth_headers(mock_user, session)
+    parent, child = (make_agent_trace(agent=mock_agent) for _ in range(2))
+    link_id = make_sub_agent_trace(parent=parent, child=child).id
+    deleted, kept = (parent, child) if deletes_parent else (child, parent)
+
+    response = client.delete(f"/logging/agent_traces/{deleted.id}", headers=headers)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    session.expire_all()
+    assert session.get(SubAgentTrace, link_id) is None
+    # Only the link goes: the trace at its other end is kept.
+    response = client.get(f"/logging/agent_traces/{kept.id}", headers=headers)
+    assert response.status_code == status.HTTP_200_OK
+
+
 def test_logging_robot_exceptions_lists_existing_exceptions(
     session: Session,
     mock_user: User,

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Optional, override
 from uuid import UUID, uuid4
 
-from sqlalchemy import Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import raiseload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
@@ -137,15 +137,22 @@ class AgentTrace(SQLModel, table=True):
         cascade_delete=True,
     )
 
+    # Deleting a trace deletes its links to the sub-agents it called, not their traces.
     sub_agents_traces: list["SubAgentTrace"] = Relationship(
         back_populates="parent_trace",
         sa_relationship_kwargs={"foreign_keys": "SubAgentTrace.parent_trace_id"},
+        cascade_delete=True,
+        passive_deletes=True,
     )
 
-    # In the order they ran: the markdown log numbers them by position.
+    # In the order they ran: the markdown log numbers them by position. The database
+    # deletes them with the trace (ON DELETE CASCADE): unlike GUI traces, they have no
+    # delete hook the ORM must run row by row.
     tool_traces: list["ToolTrace"] = Relationship(
         back_populates="agent_trace",
         sa_relationship_kwargs={"order_by": "[ToolTrace.created_at, ToolTrace.id]"},
+        cascade_delete=True,
+        passive_deletes=True,
     )
 
     inputs: dict[str, Any] = Field(
@@ -247,6 +254,18 @@ class AgentTrace(SQLModel, table=True):
 
 
 class SubAgentTrace(SQLModel, table=True):
+    """A parent agent trace's call to a sub-agent, whose own trace is the child.
+
+    A trace has at most one parent, and is never its own sub-trace. Deleting either
+    trace deletes the link (ON DELETE CASCADE) and keeps the other trace.
+    """
+
+    __table_args__ = (
+        CheckConstraint(
+            "parent_trace_id <> child_trace_id", name="subagenttrace_not_self"
+        ),
+    )
+
     id: UUID = Field(
         default_factory=uuid4,
         description="Unique identifier",
@@ -254,6 +273,7 @@ class SubAgentTrace(SQLModel, table=True):
     )
     parent_trace_id: UUID = Field(
         foreign_key="agenttrace.id",
+        ondelete="CASCADE",
         index=True,
         description="Foreign key to the parent agent trace.",
     )
@@ -263,6 +283,8 @@ class SubAgentTrace(SQLModel, table=True):
     )
     child_trace_id: UUID = Field(
         foreign_key="agenttrace.id",
+        ondelete="CASCADE",
+        unique=True,
         index=True,
         description="Foreign key to the child agent trace.",
     )
@@ -556,7 +578,9 @@ class ToolTrace(SQLModel, table=True):
         primary_key=True,
     )
 
-    agent_trace_id: UUID = Field(foreign_key="agenttrace.id", index=True)
+    agent_trace_id: UUID = Field(
+        foreign_key="agenttrace.id", ondelete="CASCADE", index=True
+    )
     agent_trace: AgentTrace = Relationship(
         back_populates="tool_traces",
         sa_relationship_kwargs={"foreign_keys": "ToolTrace.agent_trace_id"},

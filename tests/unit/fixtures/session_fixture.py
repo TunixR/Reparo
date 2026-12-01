@@ -72,3 +72,17 @@ def app_engine(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Engine:
     """The test engine, as the engine the app's own sessions open on."""
     monkeypatch.setattr(database.engine, "general_engine", engine)
     return engine
+
+
+@pytest.fixture
+def foreign_keys(engine: Engine) -> Iterator[None]:
+    """Foreign keys enforced, ON DELETE actions included, as Postgres always does.
+
+    SQLite ignores them unless the connection turns them on, and several tests insert
+    rows whose parents don't exist, so only the tests that need them ask for them.
+    """
+    with engine.connect() as connection:
+        _ = connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+    yield
+    with engine.connect() as connection:
+        _ = connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
