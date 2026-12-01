@@ -28,3 +28,58 @@ jobs:
       - name: Run unit tests
         run: |
           uv run pytest tests/unit -q
+
+  # The migrations must build the schema the models declare (scripts/check_migrations.py).
+  # Unit tests use SQLite and never migrate, and the revisions only run on Postgres.
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        # The image docker/postgres/compose.yaml pins; the job fails when they differ.
+        image: postgres:18.6-trixie
+        env:
+          POSTGRES_DB: reparo
+          POSTGRES_USER: reparo
+          POSTGRES_PASSWORD: reparo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reparo -d reparo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: reparo
+      POSTGRES_USER: reparo
+      POSTGRES_PASSWORD: reparo
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check the service image matches docker/postgres
+        run: |
+          pinned="postgres:$(sed -n 's/.*image: postgres:\${POSTGRES_VERSION:-\(.*\)}$/\1/p' docker/postgres/compose.yaml)"
+          running=$(docker inspect --format '{{.Config.Image}}' "${{ job.services.postgres.id }}")
+          if [ "$pinned" != "$running" ]; then
+            echo "::error::docker/postgres pins $pinned, the migrations job runs $running"
+            exit 1
+          fi
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Sync project dependencies
+        run: |
+          uv sync --all-extras --frozen
+
+      - name: Migrate an empty database and compare it with the models
+        run: |
+          uv run python -m scripts.check_migrations

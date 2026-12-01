@@ -44,7 +44,7 @@ cross-cutting. The authoritative paths are the globs in `.github/labeler.yml`.
 | `auth` | users, roles, sessions, robot keys: `security/`, `middlewares/`, `database/auth/`, `database/keys/` |
 | `tracing` | per-recovery trace logging and artifact export: `database/logging/`, `s3/` |
 | `observability` | OpenTelemetry and SigNoz: `observability/`, `OBSERVABILITY.md` |
-| `db` | engine, migrations, seed data: `database/general.py`, `migrations/`, `database/populators/`, `populate.py` |
+| `db` | engine, migrations, seed data: `database/general.py`, `migrations/`, `database/populators/`, `populate.py`, `scripts/check_migrations.py` |
 | `api` | routers other than recovery: agents, tools, provider, keys, logging |
 | `evals` | `evals/`, `experiment_files/` |
 | `ws-client` | robot-side test client: `scripts/recovery_ws_client/` |

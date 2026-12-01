@@ -82,6 +82,7 @@
           - populate.py
           - alembic.ini
           - tests/integration/postgres/**
+          - scripts/check_migrations.py
 
 "area: api":
   - changed-files:

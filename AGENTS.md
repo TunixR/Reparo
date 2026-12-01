@@ -65,9 +65,15 @@ pre-commit install
 ```
 
 4) Tests
-CI runs unit tests only:
+CI runs the unit tests:
 ```
 uv run pytest tests/unit -q
+```
+and checks, against an empty Postgres, that the migrations build the schema the models declare
+(`scripts/check_migrations.py`); pre-commit doesn't. To run it locally, point `POSTGRES_DB` at an empty
+database on the dev stack:
+```
+POSTGRES_DB=<empty database> uv run python -m scripts.check_migrations
 ```
 
 Running a single test (preferred patterns):
@@ -181,7 +187,9 @@ Repo layout conventions (as seen in this codebase):
 - `.jscpd.json`: jscpd configuration.
 - `.pre-commit-config.yaml`: ruff, bandit, basedpyright, the static analysis tools, unit tests, and the
   commit-msg check.
-- `.github/workflows/unit-tests.yml`: CI uses `uv sync --all-extras --frozen` then `uv run pytest tests/unit -q`.
+- `.github/workflows/unit-tests.yml`: CI uses `uv sync --all-extras --frozen`, then two jobs: `unit-tests`
+  runs `uv run pytest tests/unit -q`, and `migrations` runs `scripts.check_migrations` against a Postgres
+  service with the image `docker/postgres` pins.
 - `.github/workflows/lint.yml`: runs the pre-commit hooks (except unit tests) in CI.
 - `.github/workflows/pr-title.yml`, `triage.yml`, `labels.yml`: PR-title check, automatic labels,
   label sync. Their vocabulary lives in `.github/labeler.yml` and `.github/scripts/conventions.py`
