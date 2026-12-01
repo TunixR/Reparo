@@ -65,3 +65,10 @@ def statements(engine: Engine) -> Iterator[list[str]]:
     event.listen(engine, "before_cursor_execute", record)
     yield executed
     event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.fixture
+def app_engine(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Engine:
+    """The test engine, as the engine the app's own sessions open on."""
+    monkeypatch.setattr(database.engine, "general_engine", engine)
+    return engine
