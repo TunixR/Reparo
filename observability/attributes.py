@@ -72,6 +72,7 @@ GUI_ACTION_SUCCESS = "gui.action.success"
 GUI_SCREENSHOT_WIDTH = "gui.screenshot.width"
 GUI_SCREENSHOT_HEIGHT = "gui.screenshot.height"
 GUI_SCREENSHOT_SIZE = "gui.screenshot.size"
+GUI_SCREENSHOT_KEYS = "gui.screenshot.keys"
 
 # --- Span names --------------------------------------------------------------
 
@@ -106,6 +107,7 @@ EVENT_ROBOT_ABORTED = "robot_aborted"
 
 EVENT_GUI_ACTION_RETRY = "gui.action_retry"
 EVENT_GUI_MAX_ACTIONS_EXCEEDED = "gui.max_actions_exceeded"
+EVENT_GUI_SCREENSHOT_DELETE_FAILED = "gui.screenshot_delete_failed"
 
 EVENT_AGENT_USAGE = "agent.usage"
 EVENT_PRICING_FETCH_FAILED = "pricing.fetch_failed"

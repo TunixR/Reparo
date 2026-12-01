@@ -2,8 +2,10 @@ import asyncio
 import threading
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import Future
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
+from itertools import batched
 from typing import Any
 
 import aioboto3
@@ -18,6 +20,17 @@ from settings import (
     S3_POOL_CONNECTIONS,
     S3_URL,
 )
+
+# The most keys one DeleteObjects request takes.
+_MAX_KEYS_PER_DELETE = 1000
+
+
+class S3DeleteError(Exception):
+    """S3 kept some of the objects a bulk delete asked it to delete."""
+
+    def __init__(self, keys: list[str]) -> None:
+        super().__init__(f"S3 kept {len(keys)} of the objects it was asked to delete.")
+        self.keys = keys
 
 
 @dataclass
@@ -52,6 +65,19 @@ class _Clients:
 
 
 _clients = _Clients()
+_background_deletes: set[Future[None]] = set()
+
+
+def _background_loop() -> asyncio.AbstractEventLoop | None:
+    """The loop work started from sync code runs on: this thread's, if it runs one,
+    else the app's while it runs."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        shared = _clients.shared
+        if shared is not None and shared.loop.is_running():
+            return shared.loop
+        return None
 
 
 def _new_client() -> Any:  # aioboto3 ships no type stubs for its clients.
@@ -210,30 +236,37 @@ class S3Client:
             await client.s3.delete_object(Bucket=bucket, Key=key)
 
     @classmethod
-    def delete_object_blocking(cls, key: str, bucket: str = S3_BUCKET) -> None:
-        """`delete_object`, for sync code with no running event loop, such as the
-        threads that run sync endpoints.
+    def start_bulk_delete(
+        cls, keys: list[str], bucket: str = S3_BUCKET
+    ) -> Future[None]:
+        """Start `bulk_delete_objects` from sync code, without waiting for it.
 
-        While the app's client is open, the delete runs on the app's loop and this
-        thread waits for it, so no thread builds a client of its own. Otherwise it
-        runs on a loop of its own, with a client of this thread's session.
+        On a running loop, the delete runs on that loop once the caller returns. In a
+        thread with none, such as those of the sync endpoints, it runs on the app's loop
+        while the app's client is open, so no thread builds a client of its own. With
+        neither, nothing would run it later, so it runs here, on a loop of its own with
+        a client of this thread's session.
 
-        Raises:
-            RuntimeError: when called on a running loop, which waiting would block.
+        Returns:
+            The delete's future: a failure ends up there, not in the caller.
         """
-        try:
-            _ = asyncio.get_running_loop()
-        except RuntimeError:
-            pass
-        else:
-            raise RuntimeError("delete_object_blocking can't wait on a running loop.")
-        shared = _clients.shared
-        if shared is not None and shared.loop.is_running():
-            asyncio.run_coroutine_threadsafe(
-                cls.delete_object(key, bucket), shared.loop
-            ).result()
-        else:
-            asyncio.run(cls.delete_object(key, bucket))
+        loop = _background_loop()
+        if loop is None:
+            done: Future[None] = Future()
+            try:
+                asyncio.run(cls.bulk_delete_objects(keys, bucket))
+            except Exception as exc:  # noqa: BLE001 - it belongs to the future.
+                done.set_exception(exc)
+            else:
+                done.set_result(None)
+            return done
+        deleting = asyncio.run_coroutine_threadsafe(
+            cls.bulk_delete_objects(keys, bucket), loop
+        )
+        # The loop keeps only weak references to its tasks; the future holds this one.
+        _background_deletes.add(deleting)
+        deleting.add_done_callback(_background_deletes.discard)
+        return deleting
 
     @staticmethod
     async def bulk_delete_objects(keys: list[str], bucket: str = S3_BUCKET) -> None:
@@ -243,10 +276,22 @@ class S3Client:
         Args:
             keys (list[str]): The S3 keys of the files to delete.
             bucket (str): The S3 bucket to delete from. Defaults to S3_BUCKET.
+        Raises:
+            S3DeleteError: with the keys S3 kept, once every request ran. S3 reports
+                them in its response instead of failing the request.
         """
-        objects = [{"Key": key} for key in keys]
+        if not keys:
+            return
+        kept: list[str] = []
         async with S3Client._client() as client:
-            await client.s3.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+            for chunk in batched(keys, _MAX_KEYS_PER_DELETE):
+                objects = [{"Key": key} for key in chunk]
+                response = await client.s3.delete_objects(
+                    Bucket=bucket, Delete={"Objects": objects, "Quiet": True}
+                )
+                kept += [error["Key"] for error in response.get("Errors", [])]
+        if kept:
+            raise S3DeleteError(kept)
 
 
 async def _get_object_bytes(client: _LimitedClient, bucket: str, key: str) -> bytes:

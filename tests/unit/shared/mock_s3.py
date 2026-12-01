@@ -1,6 +1,6 @@
 from typing import Any, override
 
-from s3.utils import S3Client
+from s3.utils import S3Client, S3DeleteError
 from settings import S3_BUCKET
 
 _STORE: dict[str, Any] = {}
@@ -51,3 +51,12 @@ class MockS3Client(S3Client):
             else:
                 raise KeyError(f"Key {key} not found in bucket {bucket}.")
         return result
+
+    @staticmethod
+    @override
+    async def bulk_delete_objects(keys: list[str], bucket: str = S3_BUCKET) -> None:
+        kept = [key for key in keys if _STORE.get(key, {}).get("bucket") != bucket]
+        for key in set(keys) - set(kept):
+            del _STORE[key]
+        if kept:
+            raise S3DeleteError(kept)
