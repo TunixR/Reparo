@@ -242,8 +242,9 @@ inputs, runs it, and asks for a structured response in its output model.
   API. A disabled graph is a draft and accepts any structure; enabling a graph, and every write to
   an enabled one, must leave it runnable. Making a graph the default recovery graph takes over from
   the previous default. Agents are guarded too: an agent can't be disabled while an enabled graph
-  uses it, deleted while any graph does, or have its arguments, output model or type changed in
-  a way that breaks an enabled graph. The rules live in one module,
+  uses it, deleted while any graph does or, while enabled, while other agents call it as a
+  sub-agent, or have its arguments, output model or type changed in a way that breaks an
+  enabled graph. The rules live in one module,
   `database/agent_graphs/service.py`, which the agent endpoints call as well.
 
 ## 4. Tools

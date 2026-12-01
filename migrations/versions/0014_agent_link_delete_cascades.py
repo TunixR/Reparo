@@ -2,11 +2,11 @@
 
 Deleting an agent failed when it had tools or sub-agents: the foreign keys of its links
 had no ``ON DELETE`` action, so the ORM tried to null a NOT NULL column. This revision
-makes the database delete an agent's tool links and its sub-agent links with it (``ON
-DELETE CASCADE``), whichever end of a sub-agent link the agent is. The API still refuses
-to delete an enabled agent that other agents call as a sub-agent
-(``ensure_agent_deletable``); a disabled one, which its parents already skip, takes its
-links with it.
+makes the database delete an agent's tool links, and the sub-agent links where it is the
+parent, with it (``ON DELETE CASCADE``). The links where it is the child keep no ``ON
+DELETE`` action: the API refuses to delete an enabled agent that other agents call
+(``ensure_agent_deletable``), and the ORM deletes a disabled one's links, so the database
+still refuses a delete that would leave them.
 
 Postgres can't change a foreign key's ``ON DELETE`` in place, so each one is dropped and
 added again under the name Postgres gave it in ``0001``. Like ``0013``, this runs in the
@@ -34,7 +34,6 @@ depends_on: str | Sequence[str] | None = None
 FOREIGN_KEYS: list[tuple[str, str, str]] = [
     ("agenttool_agent_id_fkey", "agenttool", "agent_id"),
     ("subagent_parent_agent_id_fkey", "subagent", "parent_agent_id"),
-    ("subagent_child_agent_id_fkey", "subagent", "child_agent_id"),
 ]
 
 

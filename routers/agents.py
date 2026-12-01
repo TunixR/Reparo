@@ -154,9 +154,6 @@ def remove_sub_agent(
 ) -> None:
     """Delete the agent's links to the sub-agent; both agents stay."""
     agent = get_or_404(session, Agent, agent_id)
-    links = [link for link in agent.sub_agents if link.child_agent_id == child_id]
-    if not links:
+    if not agent.remove_sub_agent(child_id):
         raise not_found("The agent doesn't call that sub-agent")
-    for link in links:
-        agent.sub_agents.remove(link)
     commit_or_500(session, "remove sub-agent")

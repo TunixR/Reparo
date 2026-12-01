@@ -57,8 +57,8 @@ MAX_NODE_EXECUTIONS = 100
 
 @dataclass(slots=True)
 class AgentGraphError(Exception):
-    """A rejected write to an agent graph, or to an agent that graphs use: why, each
-    broken rule with its fix, and the graphs involved."""
+    """A rejected write to an agent graph, or to an agent that graphs or other agents
+    use: why, each broken rule with its fix, and the graphs involved."""
 
     status_code: int
     message: str
