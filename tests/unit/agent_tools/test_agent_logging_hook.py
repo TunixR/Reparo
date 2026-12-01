@@ -7,6 +7,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import Engine
 from sqlmodel import Session, select
+from strands.types.content import ContentBlock
 
 from agent_tools.hooks import AgentLoggingHook
 from database.logging.models import AgentTrace, GUITrace, SubAgentTrace
@@ -230,6 +231,66 @@ async def test_register_gui_trace_fills_the_pending_image(engine: Engine):
     trace = _stored_trace(engine, hook.agent_trace_id)
     assert isinstance(trace, AgentTrace)
     assert trace.messages == hook.messages
+
+
+def _screenshot_result(tool_use_id: str) -> ContentBlock:
+    """A GUI tool's result, as it is logged: the screenshot taken after the action."""
+    return {
+        "toolResult": {
+            "toolUseId": tool_use_id,
+            "status": "success",
+            "content": [{"image": {"format": "jpeg", "source": {"bytes": b"..."}}}],
+        }
+    }
+
+
+async def _register_gui_trace(hook: AgentLoggingHook, action_type: str) -> None:
+    await hook.register_gui_trace(
+        action_type=action_type,
+        action_content={},
+        screenshot_bytes=b"\x89PNG",
+        started_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_final_step_links_and_saves_the_last_screenshot(engine: Engine):
+    hook = AgentLoggingHook(
+        agent_id=uuid4(), invocation_state={"inputs": {}}, is_gui_agent=True
+    )
+    hook.log_start(FakeBeforeInvocationEvent())
+    hook.log_message(FakeMessageAddedEvent("user", [_screenshot_result("click-1")]))
+
+    # The run ends with the `finished` tool: no message follows its GUI trace.
+    await _register_gui_trace(hook, "finished")
+
+    [gui] = _stored_gui_traces(engine, hook.agent_trace_id)
+    trace = _stored_trace(engine, hook.agent_trace_id)
+    assert isinstance(trace, AgentTrace)
+    [part] = (trace.messages or [])[-1]["content"]
+    assert part["toolResult"]["content"] == [
+        {"image": {"uuid": str(gui.screenshot_key)}}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_screenshot_already_linked_keeps_its_gui_trace(engine: Engine):
+    hook = AgentLoggingHook(
+        agent_id=uuid4(), invocation_state={"inputs": {}}, is_gui_agent=True
+    )
+    hook.log_start(FakeBeforeInvocationEvent())
+    hook.log_message(FakeMessageAddedEvent("user", [_screenshot_result("click-1")]))
+    await _register_gui_trace(hook, "click")
+    [first] = _stored_gui_traces(engine, hook.agent_trace_id)
+
+    # A failed action returns no screenshot, so the next step finds none pending.
+    await _register_gui_trace(hook, "click")
+
+    [part] = hook.messages[-1]["content"]
+    assert part["toolResult"]["content"] == [
+        {"image": {"uuid": str(first.screenshot_key)}}
+    ]
 
 
 @pytest.mark.asyncio
