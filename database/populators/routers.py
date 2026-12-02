@@ -19,12 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, NonNegativeFloat
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 import settings
 from database.populators.config import load_config
-from database.provider.models import Router
+from database.provider.models import Router, check_router_rates
+from database.provider.pricing import Rates
 
 CONFIG_PATH = Path(__file__).parent / "routers.json"
 """The router roles to seed.
@@ -39,7 +41,9 @@ Expected structure:
       "api_endpoint": "$ROUTER_GROUNDING_API_BASE" | "http://localhost:8000/v1",
       "api_key": "$ROUTER_GROUNDING_API_KEY" | "literal-api-key",
       "capabilities": ["TEXT", "VISION"],  // optional, defaults to ["TEXT"]
-      "vision_backbone": "QWEN3.5"  // optional, defaults to OTHER for vision routers
+      "vision_backbone": "QWEN3.5",  // optional, defaults to OTHER for vision routers
+      "input_rate": 0.2,  // optional router rates, in dollars per million tokens:
+      "output_rate": 0.6  // set both or neither, never on an openrouter role
     }
   ]
 }
@@ -59,6 +63,8 @@ class RouterSpec:
         default_factory=lambda: [Router.Capability.TEXT]
     )
     vision_backbone: Router.VisionBackbone | None = None
+    rates: Rates | None = None
+    """Router rates, or None to price the router from its provider's catalogue."""
 
 
 def _resolve_token(value: str | None) -> str:
@@ -125,17 +131,43 @@ def _resolve_spec(item: dict[str, Any]) -> RouterSpec:
             )
         return value
 
+    provider_type = _resolve_provider_type(required("provider_type"))
     return RouterSpec(
         roles=[role],
         model_name=required("model_name"),
         api_endpoint=required("api_endpoint"),
         api_key=_resolve_token(item.get("api_key")),
-        provider_type=_resolve_provider_type(required("provider_type")),
+        provider_type=provider_type,
         capabilities=_resolve_capabilities(item.get("capabilities")),
         vision_backbone=_resolve_vision_backbone(
             _resolve_token(item.get("vision_backbone"))
         ),
+        rates=_resolve_rates(role, item, provider_type),
     )
+
+
+class _SeedRates(BaseModel, strict=True):
+    """A role's optional router rates: plain JSON numbers, in dollars per million tokens."""
+
+    input_rate: NonNegativeFloat | None = None
+    output_rate: NonNegativeFloat | None = None
+
+
+def _resolve_rates(
+    role: str, item: dict[str, Any], provider_type: Router.Provider
+) -> Rates | None:
+    """Resolve a role's router rates, set together or not at all, and only on a
+    provider without a catalogue."""
+    try:
+        seed = _SeedRates.model_validate(item)
+        check_router_rates(provider_type, seed.input_rate, seed.output_rate)
+    except ValueError as e:  # pydantic's ValidationError is a ValueError
+        raise ValueError(
+            f"[populate_routers] Router role '{role}' has invalid router rates: {e}"
+        ) from e
+    if seed.input_rate is None or seed.output_rate is None:
+        return None
+    return seed.input_rate, seed.output_rate
 
 
 def _merge(into: RouterSpec, other: RouterSpec) -> None:
@@ -150,6 +182,7 @@ def _merge(into: RouterSpec, other: RouterSpec) -> None:
         if capability not in into.capabilities:
             into.capabilities.append(capability)
     into.vision_backbone = _merge_backbones(into, other.vision_backbone)
+    into.rates = _merge_rates(into, other.rates)
 
 
 def _merge_backbones(
@@ -164,6 +197,18 @@ def _merge_backbones(
     raise ValueError(
         f"[populate_routers] Router roles {spec.roles} share model '{spec.model_name}' "
         f"but disagree on its vision backbone ({spec.vision_backbone} vs {other})."
+    )
+
+
+def _merge_rates(spec: RouterSpec, other: Rates | None) -> Rates | None:
+    """Keep the router rates one role sets when the other sets none."""
+    if other is None or other == spec.rates:
+        return spec.rates
+    if spec.rates is None:
+        return other
+    raise ValueError(
+        f"[populate_routers] Router roles {spec.roles} share model '{spec.model_name}' "
+        f"but disagree on its router rates ({spec.rates} vs {other})."
     )
 
 
@@ -222,6 +267,7 @@ def _create_router(session: Session, spec: RouterSpec) -> Router:
     """
     Create and persist a Router record.
     """
+    input_rate, output_rate = spec.rates or (None, None)
     router = Router(
         api_key=spec.api_key,
         model_name=spec.model_name,
@@ -229,6 +275,8 @@ def _create_router(session: Session, spec: RouterSpec) -> Router:
         provider_type=spec.provider_type,
         capabilities=list(spec.capabilities),
         vision_backbone=spec.vision_backbone,
+        input_rate=input_rate,
+        output_rate=output_rate,
     )
     session.add(router)
     session.commit()
@@ -241,21 +289,44 @@ def _create_router(session: Session, spec: RouterSpec) -> Router:
 
 
 def _extend_router(session: Session, router: Router, spec: RouterSpec) -> bool:
-    """Add capabilities a spec needs to an existing Router. Returns whether it changed."""
+    """Add what a spec gives an existing Router and it lacks: capabilities, and router
+    rates when it has none (rates an administrator set are kept). Returns whether it
+    changed."""
+    added = [*_add_capabilities(router, spec), *_add_rates(router, spec)]
+    if not added:
+        return False
+    session.add(router)
+    session.commit()
+    print(
+        f"[populate_routers] Added {', '.join(added)} to router "
+        f"'{router.model_name}' (roles: {', '.join(spec.roles)})."
+    )
+    return True
+
+
+def _add_capabilities(router: Router, spec: RouterSpec) -> list[str]:
+    """Give the router the capabilities of the spec it lacks; return their names."""
     missing = [c for c in spec.capabilities if not router.supports_capabilities(c)]
     if not missing:
-        return False
+        return []
     router.capabilities = [*router.capabilities, *missing]
     if router.vision_backbone in (None, Router.VisionBackbone.OTHER):
         router.vision_backbone = spec.vision_backbone
     router.normalize_vision_backbone()
-    session.add(router)
-    session.commit()
-    print(
-        f"[populate_routers] Added {', '.join(c.value for c in missing)} to router "
-        f"'{router.model_name}' (roles: {', '.join(spec.roles)})."
-    )
-    return True
+    return [c.value for c in missing]
+
+
+def _add_rates(router: Router, spec: RouterSpec) -> list[str]:
+    """Give an unpriced router the router rates of the spec, unless an administrator
+    made it an OpenRouter router since; return what was added."""
+    if (
+        spec.rates is None
+        or router.input_rate is not None
+        or router.provider_type == Router.Provider.OPENROUTER
+    ):
+        return []
+    router.input_rate, router.output_rate = spec.rates
+    return ["router rates"]
 
 
 def populate_routers(engine: Engine) -> None:

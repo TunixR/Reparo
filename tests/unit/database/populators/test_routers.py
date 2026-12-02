@@ -83,6 +83,8 @@ def test_shipped_config_resolves_with_the_default_settings(configure):
     assert specs["grounding"].vision_backbone == Router.VisionBackbone.QWEN3_5
     assert specs["uitars"].vision_backbone == Router.VisionBackbone.QWEN2_5
     assert all(s.provider_type == Router.Provider.OPENROUTER for s in specs.values())
+    # Priced from the OpenRouter catalogue: no role sets router rates.
+    assert all(s.rates is None for s in specs.values())
 
 
 def test_an_empty_free_key_falls_back_to_the_provider_key(configure):
@@ -238,3 +240,118 @@ def test_find_router_rejects_an_unknown_role(configure, session: Session):
 
     with pytest.raises(ValueError, match="Unknown router role 'nope'"):
         _ = routers.find_router(session, "nope")
+
+
+def _vllm_entry(role: str = "text", **fields: object) -> dict[str, Any]:
+    return {
+        "role": role,
+        "model_name": "my-model",
+        "provider_type": "vllm",
+        "api_endpoint": "http://localhost:8001/v1",
+        "api_key": "",
+        **fields,
+    }
+
+
+def test_populate_seeds_the_router_rates_of_a_role(
+    configure, engine: Engine, session: Session
+):
+    configure([_vllm_entry(input_rate=0.2, output_rate=0.6)])
+
+    routers.populate_routers(engine)
+
+    text = routers.find_router(session, "text")
+    assert (text.input_rate, text.output_rate) == (0.2, 0.6)
+
+
+@pytest.mark.parametrize(
+    "rates",
+    [
+        {"input_rate": 0.2},
+        {"input_rate": -0.2, "output_rate": 0.6},
+        {"input_rate": "0.2", "output_rate": 0.6},
+        {"provider_type": "openrouter", "input_rate": 0.2, "output_rate": 0.6},
+    ],
+    ids=["lone", "negative", "not a number", "on openrouter"],
+)
+def test_a_role_with_invalid_router_rates_is_rejected(configure, rates: dict[str, Any]):
+    configure([_vllm_entry(**rates)])
+
+    with pytest.raises(ValueError, match="Router role 'text'"):
+        _ = routers.resolve_router_specs()
+
+
+def test_roles_on_the_same_model_share_the_router_rates_one_of_them_sets(configure):
+    configure(
+        [
+            _vllm_entry("text"),
+            _vllm_entry("grounding", input_rate=0.2, output_rate=0.6),
+        ]
+    )
+
+    specs = routers.resolve_router_specs()
+
+    assert specs["text"] is specs["grounding"]
+    assert specs["text"].rates == (0.2, 0.6)
+
+
+def test_roles_on_the_same_model_with_different_router_rates_are_rejected(configure):
+    configure(
+        [
+            _vllm_entry("text", input_rate=0.1, output_rate=0.6),
+            _vllm_entry("grounding", input_rate=0.2, output_rate=0.6),
+        ]
+    )
+
+    with pytest.raises(ValueError, match="disagree on its router rates"):
+        _ = routers.resolve_router_specs()
+
+
+def test_populate_rerun_gives_an_unpriced_router_the_seed_rates(
+    configure, engine: Engine, session: Session
+):
+    configure([_vllm_entry()])
+    routers.populate_routers(engine)
+    configure([_vllm_entry(input_rate=0.2, output_rate=0.6)])
+
+    routers.populate_routers(engine)
+
+    session.expire_all()
+    text = routers.find_router(session, "text")
+    assert (text.input_rate, text.output_rate) == (0.2, 0.6)
+
+
+def test_populate_rerun_keeps_the_router_rates_an_administrator_set(
+    configure, engine: Engine, session: Session
+):
+    configure([_vllm_entry()])
+    routers.populate_routers(engine)
+    text = routers.find_router(session, "text")
+    text.input_rate, text.output_rate = 0.3, 0.9
+    session.add(text)
+    session.commit()
+    configure([_vllm_entry(input_rate=0.2, output_rate=0.6)])
+
+    routers.populate_routers(engine)
+
+    session.expire_all()
+    text = routers.find_router(session, "text")
+    assert (text.input_rate, text.output_rate) == (0.3, 0.9)
+
+
+def test_populate_rerun_gives_no_router_rates_to_a_router_switched_to_openrouter(
+    configure, engine: Engine, session: Session
+):
+    configure([_vllm_entry()])
+    routers.populate_routers(engine)
+    text = routers.find_router(session, "text")
+    text.provider_type = Router.Provider.OPENROUTER
+    session.add(text)
+    session.commit()
+    configure([_vllm_entry(input_rate=0.2, output_rate=0.6)])
+
+    routers.populate_routers(engine)
+
+    session.expire_all()
+    text = routers.find_router(session, "text")
+    assert (text.input_rate, text.output_rate) == (None, None)

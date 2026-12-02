@@ -3,6 +3,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, override
 
+from sqlalchemy import CheckConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Column, Enum, Field, Relationship, SQLModel
 from strands.models import Model
@@ -17,8 +18,21 @@ from database.provider.pricing import (
 from database.provider.scripts.image import Qwen2_5ImageResizer
 from observability.instrumentation.genai import TracedOpenAIModel
 
+ROUTER_RATES_CHECK = (
+    "(input_rate IS NULL AND output_rate IS NULL)"
+    " OR (provider_type <> 'OPENROUTER'"
+    " AND input_rate IS NOT NULL AND output_rate IS NOT NULL"
+    " AND input_rate >= 0 AND output_rate >= 0)"
+)
+"""Router rates are set together or not at all, never negative, and never on an
+OpenRouter router, which is priced from OpenRouter's catalogue. The ``IS NOT NULL``
+tests matter: a comparison with NULL is unknown, which a CHECK lets through."""
+_RATE_FIELDS = {"input_rate", "output_rate"}
+
 
 class Router(SQLModel, table=True):
+    __table_args__ = (CheckConstraint(ROUTER_RATES_CHECK, name="router_rates_valid"),)
+
     class Provider(str, enum.Enum):
         OPENAI = "openai"
         OPENROUTER = "openrouter"
@@ -62,6 +76,21 @@ class Router(SQLModel, table=True):
         description=(
             "Vision backbone used by the model. Defaults to OTHER for "
             "vision-capable routers and stays unset otherwise."
+        ),
+    )
+
+    input_rate: float | None = Field(
+        default=None,
+        description=(
+            "Price of input tokens, in dollars per million tokens, set together with "
+            "output_rate. Never set on OpenRouter routers, priced from its catalogue."
+        ),
+    )
+    output_rate: float | None = Field(
+        default=None,
+        description=(
+            "Price of output tokens, in dollars per million tokens, set together with "
+            "input_rate. Never set on OpenRouter routers, priced from its catalogue."
         ),
     )
 
@@ -166,10 +195,13 @@ class Router(SQLModel, table=True):
         )
 
     async def get_rates(self) -> Rates:
-        """Return the prompt and completion prices of the router model, in dollars per
-        million tokens, or `UNKNOWN_RATES` when the provider doesn't publish them."""
+        """Return the input and output prices of the router model, in dollars per
+        million tokens: OpenRouter's catalogue for an OpenRouter router, otherwise the
+        router's own rates, or `UNKNOWN_RATES` when it has none."""
         if self.provider_type == self.Provider.OPENROUTER:
             return await OPENROUTER_PRICING.rates(self.model_name)
+        if self.input_rate is not None and self.output_rate is not None:
+            return self.input_rate, self.output_rate
         return UNKNOWN_RATES
 
     async def get_conversation_cost(
@@ -177,13 +209,31 @@ class Router(SQLModel, table=True):
     ) -> float:
         """Return the cost of a conversation of ``input_tokens`` and ``output_tokens``,
         in dollars, or `UNKNOWN_COST` when the router model has no known price."""
-        prompt_rate, completion_rate = await self.get_rates()
-        if prompt_rate < 0 or completion_rate < 0:
+        input_rate, output_rate = await self.get_rates()
+        if input_rate < 0 or output_rate < 0:
             return UNKNOWN_COST
 
         return (
-            input_tokens * prompt_rate + output_tokens * completion_rate
+            input_tokens * input_rate + output_tokens * output_rate
         ) / TOKENS_PER_RATE
+
+
+def check_router_rates(
+    provider_type: Router.Provider, input_rate: float | None, output_rate: float | None
+) -> None:
+    """Raise `ValueError` unless a router of ``provider_type`` may carry these router
+    rates: the rule `ROUTER_RATES_CHECK` holds in the database."""
+    if (input_rate is None) != (output_rate is None):
+        raise ValueError("Set input_rate and output_rate together, or neither.")
+    if input_rate is None:
+        return
+    if provider_type == Router.Provider.OPENROUTER:
+        raise ValueError(
+            "OpenRouter routers are priced from OpenRouter's catalogue and can't carry "
+            "router rates: clear input_rate and output_rate."
+        )
+    if any(rate is not None and rate < 0 for rate in (input_rate, output_rate)):
+        raise ValueError("Router rates can't be negative.")
 
 
 class RouterPublic(SQLModel):
@@ -193,6 +243,8 @@ class RouterPublic(SQLModel):
     provider_type: Router.Provider
     capabilities: list[Router.Capability]
     vision_backbone: Router.VisionBackbone | None
+    input_rate: float | None
+    output_rate: float | None
     created_at: datetime
     updated_at: datetime
 
@@ -216,6 +268,24 @@ class RouterCreate(SQLModel):
         description=(
             "Vision backbone used by the model. Defaults to OTHER for "
             "vision-capable routers and stays unset otherwise."
+        ),
+    )
+    input_rate: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Price of input tokens, in dollars per million tokens. Set it with "
+            "output_rate, or neither: runs are then of unknown cost. OpenRouter routers "
+            "take none; they are priced from OpenRouter's catalogue."
+        ),
+    )
+    output_rate: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Price of output tokens, in dollars per million tokens. Set it with "
+            "input_rate, or neither: runs are then of unknown cost. OpenRouter routers "
+            "take none; they are priced from OpenRouter's catalogue."
         ),
     )
 
@@ -243,3 +313,27 @@ class RouterUpdate(SQLModel):
         default=None,
         description="Vision backbone used by the model behind this router.",
     )
+    input_rate: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Price of input tokens, in dollars per million tokens. Unlike the other "
+            "fields, null clears it (send output_rate null too)."
+        ),
+    )
+    output_rate: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Price of output tokens, in dollars per million tokens. Unlike the other "
+            "fields, null clears it (send input_rate null too)."
+        ),
+    )
+
+    def changes(self) -> dict[str, object]:
+        """The fields to set on the router: every field sent with a value, and the
+        router rates sent even as null, since a null rate clears it."""
+        return {
+            **self.model_dump(exclude_none=True),
+            **self.model_dump(include=_RATE_FIELDS, exclude_unset=True),
+        }

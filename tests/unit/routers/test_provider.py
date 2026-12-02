@@ -1,8 +1,9 @@
 from collections.abc import Callable
 
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from database.agents.models import Agent
 from database.auth.models import User
@@ -488,3 +489,180 @@ def test_router_replace_updates_vision_backbone(
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["vision_backbone"] == "QWEN3.5"
+
+
+##############################
+# -- Router rates
+##############################
+
+
+def _router_json(**changes: object) -> dict[str, object]:
+    return {**make_router_create().model_dump(mode="json"), **changes}
+
+
+def test_router_rates_set_on_create_are_shown_to_every_user(
+    session: Session, mock_admin: User, mock_user: User, client: TestClient
+):
+    created = client.post(
+        "/provider/",
+        json=_router_json(input_rate=0.5, output_rate=1.5),
+        headers=make_auth_headers(mock_admin, session),
+    )
+
+    response = client.get(
+        f"/provider/{created.json()['id']}",
+        headers=make_auth_headers(mock_user, session),
+    )
+
+    assert created.status_code == status.HTTP_201_CREATED
+    assert response.json()["input_rate"] == 0.5
+    assert response.json()["output_rate"] == 1.5
+
+
+@pytest.mark.parametrize(
+    ("method", "rates"),
+    [
+        ("post", {"input_rate": 0.5}),
+        ("post", {"input_rate": -0.5, "output_rate": 1.5}),
+        ("put", {"output_rate": 1.5}),
+        ("patch", {"input_rate": -0.5, "output_rate": 1.5}),
+        (
+            "post",
+            {"provider_type": "openrouter", "input_rate": 0.5, "output_rate": 1.5},
+        ),
+    ],
+    ids=[
+        "create lone",
+        "create negative",
+        "replace lone",
+        "update negative",
+        "create on openrouter",
+    ],
+)
+def test_router_writes_reject_lone_or_negative_router_rates(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+    method: str,
+    rates: dict[str, float],
+):
+    router_obj = make_router()
+    url, body = {
+        "post": ("/provider/", _router_json(**rates)),
+        "put": (f"/provider/{router_obj.id}", _router_json(**rates)),
+        "patch": (f"/provider/{router_obj.id}", rates),
+    }[method]
+
+    response = client.request(
+        method, url, json=body, headers=make_auth_headers(mock_admin, session)
+    )
+    session.rollback()  # The rejected request shares the test's session.
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert [(r.input_rate, r.output_rate) for r in session.exec(select(Router))] == [
+        (None, None)
+    ]
+
+
+def test_router_patch_clears_router_rates_sent_as_null(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+):
+    router_obj = make_router(input_rate=0.5, output_rate=1.5)
+
+    response = client.patch(
+        f"/provider/{router_obj.id}",
+        json={"input_rate": None, "output_rate": None},
+        headers=make_auth_headers(mock_admin, session),
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["input_rate"] is None
+    assert response.json()["output_rate"] is None
+    assert response.json()["model_name"] == router_obj.model_name  # Unchanged
+
+
+def test_router_patch_rejects_leaving_a_lone_router_rate(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+):
+    router_obj = make_router(input_rate=0.5, output_rate=1.5)
+
+    response = client.patch(
+        f"/provider/{router_obj.id}",
+        json={"input_rate": None},
+        headers=make_auth_headers(mock_admin, session),
+    )
+    session.rollback()  # The rejected request shares the test's session.
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert (router_obj.input_rate, router_obj.output_rate) == (0.5, 1.5)
+
+
+def test_router_patch_rejects_switching_a_priced_router_to_openrouter(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+):
+    router_obj = make_router(input_rate=0.5, output_rate=1.5)
+
+    response = client.patch(
+        f"/provider/{router_obj.id}",
+        json={"provider_type": "openrouter"},
+        headers=make_auth_headers(mock_admin, session),
+    )
+    session.rollback()  # The rejected request shares the test's session.
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert router_obj.provider_type == Router.Provider.OPENAI
+
+
+def test_router_patch_keeps_the_router_rate_it_does_not_send(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+):
+    router_obj = make_router(input_rate=0.5, output_rate=1.5)
+
+    response = client.patch(
+        f"/provider/{router_obj.id}",
+        json={"input_rate": 0.4, "provider_type": "vllm"},
+        headers=make_auth_headers(mock_admin, session),
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["provider_type"] == "vllm"
+    assert response.json()["input_rate"] == 0.4
+    assert response.json()["output_rate"] == 1.5
+
+
+@pytest.mark.parametrize(
+    ("rates", "expected"),
+    [({}, (None, None)), ({"input_rate": 0.2, "output_rate": 0.8}, (0.2, 0.8))],
+    ids=["without rates clears them", "with rates sets them"],
+)
+def test_router_replace_sets_exactly_the_router_rates_it_sends(
+    session: Session,
+    mock_admin: User,
+    client: TestClient,
+    make_router: Callable[..., Router],
+    rates: dict[str, float],
+    expected: tuple[float | None, float | None],
+):
+    router_obj = make_router(input_rate=0.5, output_rate=1.5)
+
+    response = client.put(
+        f"/provider/{router_obj.id}",
+        json=_router_json(**rates),
+        headers=make_auth_headers(mock_admin, session),
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert (response.json()["input_rate"], response.json()["output_rate"]) == (expected)
