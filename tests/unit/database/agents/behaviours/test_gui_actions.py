@@ -59,6 +59,28 @@ async def test_the_tooled_agent_has_a_tool_per_action(
     assert {s["name"]: s["description"] for s in tool_specs} == descriptions
 
 
+@pytest.mark.asyncio
+async def test_each_tool_parameter_declares_its_own_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Servers that type arguments by the schema, like vLLM's Qwen3-Coder parser,
+    read each property's own ``type`` and keep the raw text of one without it,
+    such as a ``$ref``: a box then reached the tool as the string ``'[60, 384]'``."""
+    patch_gui_io(monkeypatch)
+    gui_agent = make_gui_agent(ToolCall("finished", {"content": "done"}))
+
+    _ = await drive(gui_agent, make_robot())
+
+    [tool_specs] = scripted_model(gui_agent).tool_specs
+    untyped = {
+        f"{spec['name']}.{name}"
+        for spec in tool_specs
+        for name, prop in spec["inputSchema"]["json"]["properties"].items()
+        if "type" not in prop
+    }
+    assert untyped == set()
+
+
 # The model answers in a 1000x1000 space; screenshots are 64x48.
 MODEL_SPACE = fake_router(
     relative_dim=lambda _h, _w: [1000, 1000],
