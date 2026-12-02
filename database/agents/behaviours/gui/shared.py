@@ -155,9 +155,19 @@ class GuiActionSpec:
             )
 
     def input_schema(self) -> dict[str, Any]:
-        """The action's inputs as a JSON Schema."""
+        """The action's inputs as a JSON Schema, with each ``$ref`` inlined.
+
+        Servers that type tool arguments by the schema, like vLLM's Qwen3-Coder
+        parser, read each property's own ``type`` and keep the raw text of a
+        property without one: a ``Box`` behind a ``$ref`` arrived as a string.
+        """
         schema = self.inputs.model_json_schema()
         _ = schema.pop("title", None)
+        defs: dict[str, Any] = schema.pop("$defs", {})
+        for prop in schema.get("properties", {}).values():
+            ref = prop.pop("$ref", None)
+            if ref is not None:
+                prop.update({**defs[ref.removeprefix("#/$defs/")], **prop})
         return schema
 
 
