@@ -11,6 +11,7 @@ from fastapi import (
     Response,
     WebSocket,
     WebSocketDisconnect,
+    WebSocketException,
     status,
 )
 from opentelemetry import trace
@@ -380,7 +381,7 @@ async def handle_robot_exception(websocket: WebSocket):
         )
     if not robot_key:
         telemetry.auth_failed(websocket.client)
-        raise WebSocketDisconnect(code=1008, reason="Invalid robot key")
+        raise WebSocketException(code=1008, reason="Invalid robot key")
 
     await websocket.accept()
 
