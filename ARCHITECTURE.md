@@ -66,8 +66,8 @@ sequenceDiagram
 ```
 
 1. **Connect.** A robot opens the recovery WebSocket with its robot key in the `X-ROBOT-KEY`
-   header. Unknown or disabled keys are rejected before the socket is accepted. The server sends
-   periodic pings while the recovery runs.
+   header. Unknown or disabled keys are rejected before the socket is accepted: the handshake gets
+   HTTP 403. The server sends periodic pings while the recovery runs.
 2. **Submit.** The robot sends one recovery payload. Its Contract version is checked first; then it
    is validated against the payload model (`templates/recovery_payload.py`) and normalised into a
    recovery context: the Process name, platform, the ordered UI log, the failed activity, the

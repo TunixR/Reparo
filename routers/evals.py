@@ -5,7 +5,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 from opentelemetry import trace
 from opentelemetry.trace import Span
 from pydantic import Field
@@ -254,7 +254,7 @@ async def _accept_and_run_eval(
     if robot_key and agent:
         await websocket.accept()
     else:
-        raise WebSocketDisconnect(code=1008, reason="Invalid robot key or agent id")
+        raise WebSocketException(code=1008, reason="Invalid robot key or agent id")
 
     with tracer.start_as_current_span(
         attrs.SPAN_RECOVERY_EVAL,

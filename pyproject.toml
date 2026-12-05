@@ -231,6 +231,7 @@ ignore_names = [
     "resume",              # set on a Strands event
     "FAILSAFE",            # set on pyautogui
     "_tracer_instance",    # set on the Strands tracer
+    "should_exit",         # set on a uvicorn server to stop it
     "MINIMAL",             # enum members stored by value
     "LOW",
     "agent_graph_trace",   # ORM relationships and foreign keys
