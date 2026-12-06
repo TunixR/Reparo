@@ -2,8 +2,9 @@
 
 How the Reparo backend is put together today. This document explains concepts and how they
 connect, and points to the code for detail. It does not list endpoints, fields or tables: the code
-and the OpenAPI reference (`/scalar`) are the source of truth for those. What is implemented versus
-planned is tracked in [`REQUIREMENTS.md`](REQUIREMENTS.md).
+and the OpenAPI reference (`/scalar`) are the source of truth for those. What the system must do,
+and whether it does it yet, is in the SRS in the private
+[ReparoSpecs](https://github.com/TunixR/ReparoSpecs) repo.
 
 ## 1. Overview
 
@@ -318,7 +319,7 @@ gateway routes errors correctly (`run_filter_eval.py`), whether a sensible recov
 ## 10. Roadmap / not yet implemented
 
 The original design describes more than this repository contains. None of the following exists yet;
-the detailed list is in [`REQUIREMENTS.md`](REQUIREMENTS.md).
+the private [ReparoSpecs](https://github.com/TunixR/ReparoSpecs) repo holds the detail.
 
 - **Human escalation.** The gateway's hand-off tool (`gateway/agent.py`) is a placeholder.
 - **Cockpit UI** for monitoring sessions, handling escalations and managing agents and tools. The
