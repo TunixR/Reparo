@@ -3269,7 +3269,7 @@ requires-dist = [
     { name = "sqlalchemy", specifier = ">=2.1.9" },
     { name = "sqlmodel", specifier = ">=0.0.50" },
     { name = "starlette", specifier = ">=1.10.0" },
-    { name = "strands-agents", extras = ["openai", "otel"], specifier = ">=1.66.0" },
+    { name = "strands-agents", extras = ["openai", "otel"], specifier = ">=1.68.0" },
     { name = "strands-agents-evals", specifier = ">=1.13.1" },
     { name = "tenacity", specifier = ">=9.2.1" },
     { name = "websockets", specifier = ">=17.0.1" },
