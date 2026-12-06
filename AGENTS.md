@@ -220,7 +220,7 @@ Doc map:
 | --- | --- |
 | What is it, how do I run it, where is what? | `README.md` |
 | How do the pieces fit together? | `ARCHITECTURE.md` |
-| What is implemented vs. planned? | `REQUIREMENTS.md` (the only place that tracks this) |
+| What must the system do, and is it implemented? | the SRS in the private ReparoSpecs repo (https://github.com/TunixR/ReparoSpecs): each requirement's `Status` (the only place that tracks this) |
 | How do I work in the repo? | `AGENTS.md` (this file) |
 | What shortcuts are we knowingly living with? | `TECH_DEBT.md` |
 | Traces, logs, SigNoz | `OBSERVABILITY.md` |
@@ -232,7 +232,7 @@ Read before changing: read `ARCHITECTURE.md` before touching the recovery flow, 
 Update docs, in the same PR, only if the change:
 - [ ] adds, removes or renames a top-level module or concept → README repo map, `ARCHITECTURE.md`;
 - [ ] changes the recovery lifecycle, the auth model or an external interface such as the WS protocol or robot contract → `ARCHITECTURE.md` (and `scripts/recovery_ws_client/README.md` for the robot side);
-- [ ] implements or drops a requirement → its checkbox in `REQUIREMENTS.md`;
+- [ ] implements or drops a requirement → its `Status` and `Evidence` in ReparoSpecs, through a PR there that links this one;
 - [ ] adds, removes or renames an env var → `.env.example` (and the table in `OBSERVABILITY.md` for observability settings);
 - [ ] changes setup, test or lint commands → `AGENTS.md`, README quickstart;
 - [ ] changes Docker services, ports or deployment → `docker/README.md`.

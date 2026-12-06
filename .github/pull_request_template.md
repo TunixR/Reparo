@@ -18,4 +18,4 @@ Closes #
 - [ ] `pre-commit run --all-files` passes (ruff, basedpyright, bandit, unit tests)
 - [ ] Alembic migration included if models changed
 - [ ] Breaking change (WS protocol, robot contract, DB schema, env vars) marked with `!` and a `BREAKING CHANGE:` footer
-- [ ] Docs updated if required by `AGENTS.md` §16: `ARCHITECTURE.md`, `REQUIREMENTS.md` checkbox, `.env.example`, `docker/README.md`, `scripts/recovery_ws_client/README.md` (protocol)
+- [ ] Docs updated if required by `AGENTS.md` §16: `ARCHITECTURE.md`, the requirement's `Status` in ReparoSpecs, `.env.example`, `docker/README.md`, `scripts/recovery_ws_client/README.md` (protocol)

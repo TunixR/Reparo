@@ -23,7 +23,7 @@ body:
     id: requirement
     attributes:
       label: Requirement
-      description: The REQUIREMENTS.md section this implements, if any.
+      description: The ReparoSpecs requirement (`FR-nnn` and the like) this implements, if any.
   - type: input
     id: design
     attributes:

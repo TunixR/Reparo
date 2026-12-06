@@ -149,7 +149,7 @@ routers. Change those through `/provider`.
 | --- | --- |
 | What is this and how do I run it? | This file |
 | How do the pieces fit together? | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
-| What is implemented and what is planned? | [`REQUIREMENTS.md`](REQUIREMENTS.md) |
+| What must it do, and what is implemented? | The SRS in the private [ReparoSpecs](https://github.com/TunixR/ReparoSpecs) repo |
 | How do I work in the repo (lint, tests, migrations, code style)? | [`AGENTS.md`](AGENTS.md) |
 | How do I name commits, branches, issues and PRs? How do labels work? | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | What technical debt do we know about? | [`TECH_DEBT.md`](TECH_DEBT.md) |
