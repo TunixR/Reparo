@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Never, override
 
 from opentelemetry.sdk._logs import LogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
@@ -84,7 +84,7 @@ class RedactingLogRecordProcessor(LogRecordProcessor):
                 attributes[key] = redact(value)  # pyright: ignore[reportIndexIssue]
 
     @override
-    def shutdown(self) -> None:
+    def shutdown(self, timeout_millis: float = 30_000, **_kwargs: Never) -> None:
         return None
 
     @override
