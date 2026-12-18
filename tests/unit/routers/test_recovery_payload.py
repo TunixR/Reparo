@@ -217,6 +217,32 @@ def test_recovery_ws_ingest_stores_declared_capabilities(
     assert captured["capabilities"] == capabilities
 
 
+def test_recovery_ws_runs_a_recovery_whose_ui_log_is_empty(
+    client: TestClient,
+    valid_robot_key_raw: str,
+    valid_recovery_payload: dict[str, Any],
+    gateway_agent: Agent,  # pyright: ignore[reportUnusedParameter]
+    monkeypatch,  # pyright: ignore[reportMissingParameterType]
+):
+    captured: dict[str, Any] = {}
+
+    async def _fake_run_node(_self, invocation_state, _input_map):  # pyright: ignore[reportMissingParameterType]
+        captured["inputs"] = invocation_state[AGENT_GRAPH_CONTEXT_KEY].recovery_inputs
+        return NodeRun(output=ResponseToRPA(success=False))
+
+    monkeypatch.setattr(AgentBehaviour, "run_node", _fake_run_node, raising=True)
+
+    headers = {"X-ROBOT-KEY": valid_robot_key_raw}
+    with client.websocket_connect(
+        "/recovery/robot_exception/ws", headers=headers
+    ) as ws:
+        ws.send_json(valid_recovery_payload | {"ui_log": []})
+        message = ws.receive_json()
+
+    assert message["type"] == "done", message
+    assert captured["inputs"]["ui_log"] == []
+
+
 def test_recovery_ws_accepts_recovery_task_and_does_not_pass_it_to_the_agent(
     client: TestClient,
     valid_robot_key_raw: str,

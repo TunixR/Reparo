@@ -491,10 +491,11 @@ class RecoveryContext(SQLModel, table=True):
             capabilities=parsed_payload.capabilities.model_dump(),
         )
 
-        for position, entry in enumerate(parsed_payload.ui_log):
-            recovery_context.ui_log_entries.append(
-                RecoveryUiLogEntry(position=position, **entry.model_dump())
-            )
+        # Assigned whole, so an empty UI log is loaded too, not lazily after commit.
+        recovery_context.ui_log_entries = [
+            RecoveryUiLogEntry(position=position, **entry.model_dump())
+            for position, entry in enumerate(parsed_payload.ui_log)
+        ]
 
         recovery_context.errored_activity = RecoveryErroredActivity(
             **parsed_payload.errored_act.model_dump()
