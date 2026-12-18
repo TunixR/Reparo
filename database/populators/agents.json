@@ -11,14 +11,14 @@
       "reasoning_effort": "medium",
       "arguments": [
         {
-          "name": "task_name",
+          "name": "process_name",
           "type": "str",
-          "description": "Name of the task being recovered."
+          "description": "Name of the Process being recovered, which states its business objective."
         },
         {
           "name": "platform",
           "type": "str",
-          "description": "Execution platform where the task runs."
+          "description": "Execution platform where the Process runs."
         },
         {
           "name": "os",
@@ -43,7 +43,7 @@
         {
           "name": "model",
           "type": "str",
-          "description": "Process model, in BPMN XML or another textual format, whose task ids are the model event ids that model_event_id refers to."
+          "description": "Process model, in BPMN XML or another textual format, whose task ids are the Task ids that task_id refers to."
         }
       ],
       "output_model": {
@@ -82,14 +82,14 @@
       "reasoning_effort": "medium",
       "arguments": [
         {
-          "name": "task_name",
+          "name": "process_name",
           "type": "str",
-          "description": "Name of the task being recovered."
+          "description": "Name of the Process being recovered, which states its business objective."
         },
         {
           "name": "platform",
           "type": "str",
-          "description": "Execution platform where the task runs."
+          "description": "Execution platform where the Process runs."
         },
         {
           "name": "os",
@@ -99,7 +99,7 @@
         {
           "name": "variables",
           "type": "dict",
-          "description": "Runtime variables relevant to the task."
+          "description": "Runtime variables of the Process."
         },
         {
           "name": "ui_log",
@@ -114,7 +114,7 @@
         {
           "name": "model",
           "type": "str",
-          "description": "Process model, in BPMN XML or another textual format, whose task ids are the model event ids that model_event_id refers to."
+          "description": "Process model, in BPMN XML or another textual format, whose task ids are the Task ids that task_id refers to."
         }
       ],
       "output_model": {
@@ -127,9 +127,9 @@
             "description": "The kind of interaction that failed."
           },
           {
-            "name": "failed_model_event_id",
+            "name": "failed_task_id",
             "type": "str | None",
-            "description": "The task id of `model` the failed activity performed; null when it can't be told."
+            "description": "The Task id of the Task the Errored activity performed; null when it can't be told."
           },
           {
             "name": "loop_passes",
@@ -164,14 +164,14 @@
       "reasoning_effort": "medium",
       "arguments": [
         {
-          "name": "task_name",
+          "name": "process_name",
           "type": "str",
-          "description": "Name of the task being recovered."
+          "description": "Name of the Process being recovered, which states its business objective."
         },
         {
           "name": "platform",
           "type": "str",
-          "description": "Execution platform where the task runs."
+          "description": "Execution platform where the Process runs."
         },
         {
           "name": "os",
@@ -181,7 +181,7 @@
         {
           "name": "variables",
           "type": "dict",
-          "description": "Runtime variables relevant to the task."
+          "description": "Runtime variables of the Process."
         },
         {
           "name": "ui_log",
@@ -196,7 +196,7 @@
         {
           "name": "model",
           "type": "str",
-          "description": "Process model, in BPMN XML or another textual format, whose task ids are the model event ids that model_event_id refers to."
+          "description": "Process model, in BPMN XML or another textual format, whose task ids are the Task ids that task_id refers to."
         }
       ],
       "output_model": {
@@ -219,14 +219,14 @@
             "description": "Whether the recovery completed the rest of the process, as set with `set_continuation`."
           },
           {
-            "name": "continue_from_model_event_id",
+            "name": "continue_from_task_id",
             "type": "str | None",
-            "description": "The model event id (a task id of `model`) the robot runs next, as set with `set_continuation`; null when the process is finished or the recovery failed."
+            "description": "The Task id of the Task the robot runs next, as set with `set_continuation`; null when the process is finished or the recovery failed."
           },
           {
             "name": "loop_iteration",
             "type": "list[int]",
-            "description": "0-based passes of the loops enclosing that task, outermost first, as set with `set_continuation`; [] when there is none."
+            "description": "0-based passes of the loops enclosing that Task, outermost first, as set with `set_continuation`; [] when there is none."
           }
         ]
       },
@@ -292,7 +292,7 @@
         {
           "name": "model",
           "type": "str",
-          "description": "Process model, in BPMN XML or another textual format, whose task ids are the model event ids that model_event_id refers to."
+          "description": "Process model, in BPMN XML or another textual format, whose task ids are the Task ids that task_id refers to."
         }
       ],
       "output_model": {

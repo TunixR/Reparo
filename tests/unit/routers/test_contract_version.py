@@ -1,4 +1,4 @@
-"""Both robot connections refuse any Contract version but 2 before validating the payload."""
+"""Both robot connections refuse any Contract version but 3 before validating the payload."""
 
 from __future__ import annotations
 
@@ -57,16 +57,21 @@ def _unversioned(payload: Payload) -> object:
         pytest.param(_unversioned, "none", id="missing"),
         pytest.param(_versioned(None), "none", id="null"),
         pytest.param(_versioned(1), "1", id="1"),
-        pytest.param(_versioned(3), "3", id="3"),
-        pytest.param(_versioned("2"), '"2"', id="string"),
-        pytest.param(_versioned(2.0), "2.0", id="float"),
+        # Version 2 named the Process `task_name` and each Task `model_event_id`.
+        pytest.param(_versioned(2), "2", id="2"),
+        pytest.param(_versioned(4), "4", id="4"),
+        pytest.param(_versioned("3"), '"3"', id="string"),
+        pytest.param(_versioned(3.0), "3.0", id="float"),
         pytest.param(_versioned(True), "true", id="bool"),
         # Not an object, so there is no version to read, even one that looks right.
         pytest.param(lambda payload: [_tasked(payload)], "none", id="non_object"),
         # The version is refused before the rest of the payload is looked at, so
         # neither the missing fields nor the eval's missing recovery task show.
         pytest.param(
-            lambda payload: {"contract_version": 1, "task_name": payload["task_name"]},
+            lambda payload: {
+                "contract_version": 1,
+                "process_name": payload["process_name"],
+            },
             "1",
             id="wrong_version_on_invalid_payload",
         ),
@@ -87,7 +92,7 @@ def test_unsupported_contract_version_is_refused(
     assert message == {
         "type": "error",
         "code": "UNSUPPORTED_CONTRACT_VERSION",
-        "content": f"Reparo speaks contract version 2; the payload sent {received}.",
+        "content": f"Reparo speaks contract version 3; the payload sent {received}.",
     }
     assert closed["code"] == 1003
     assert closed["reason"] == "UNSUPPORTED_CONTRACT_VERSION"
@@ -115,7 +120,7 @@ def test_the_api_reference_documents_the_payload_contract_version(
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
 
     payload = schemas["RecoveryPayload"]
-    assert payload["properties"]["contract_version"]["const"] == 2
+    assert payload["properties"]["contract_version"]["const"] == 3
     assert "contract_version" in payload["required"]
     # Its nested models are documented too, so every reference resolves.
     assert {"RecoveryUiLogEntry", "RecoveryErroredAct", "RecoveryCapabilities"} <= set(

@@ -2,8 +2,8 @@ import pytest
 
 from agent_tools.process_model import (
     Loop,
-    ModelEventError,
-    check_model_event,
+    TaskIdError,
+    check_task_id,
     enclosing_loops,
     parse_model,
 )
@@ -81,37 +81,35 @@ def test_parse_model_returns_none_for_non_bpmn(model: str):
 
 
 # ---------------------------------------------------------------------------
-# check_model_event
+# check_task_id
 # ---------------------------------------------------------------------------
 
 
-def test_check_model_event_accepts_a_bpmn_task():
-    check_model_event(SPENDING_APPROVAL_MODEL, "click_approve")
+def test_check_task_id_accepts_a_bpmn_task():
+    check_task_id(SPENDING_APPROVAL_MODEL, "click_approve")
 
 
-@pytest.mark.parametrize(
-    "model_event_id", ["click_aprove", "8", "each_request", "start"]
-)
-def test_check_model_event_rejects_what_is_not_a_bpmn_task(model_event_id: str):
-    with pytest.raises(ModelEventError) as exc_info:
-        check_model_event(SPENDING_APPROVAL_MODEL, model_event_id)
+@pytest.mark.parametrize("task_id", ["click_aprove", "8", "each_request", "start"])
+def test_check_task_id_rejects_what_is_not_a_bpmn_task(task_id: str):
+    with pytest.raises(TaskIdError) as exc_info:
+        check_task_id(SPENDING_APPROVAL_MODEL, task_id)
 
     message = str(exc_info.value)
-    assert f"{model_event_id!r} is not an Event of the model" in message
+    assert f"{task_id!r} is not a Task of the model" in message
     assert "click_approve (Click Approve)" in message
     assert "back_to_list (Return to the list)" in message
 
 
-def test_check_model_event_falls_back_to_a_substring_on_a_compact_model():
-    check_model_event(COMPACT_MODEL, "click_approve")
+def test_check_task_id_falls_back_to_a_substring_on_a_compact_model():
+    check_task_id(COMPACT_MODEL, "click_approve")
 
-    with pytest.raises(ModelEventError, match="does not appear in the model"):
-        check_model_event(COMPACT_MODEL, "click_aprove")
+    with pytest.raises(TaskIdError, match="does not appear in the model"):
+        check_task_id(COMPACT_MODEL, "click_aprove")
 
 
-def test_check_model_event_rejects_an_empty_id():
-    with pytest.raises(ModelEventError, match="empty"):
-        check_model_event(COMPACT_MODEL, "  ")
+def test_check_task_id_rejects_an_empty_id():
+    with pytest.raises(TaskIdError, match="empty"):
+        check_task_id(COMPACT_MODEL, "  ")
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +141,7 @@ def test_enclosing_loops_on_a_looping_subprocess():
 
 
 @pytest.mark.parametrize(
-    "model, model_event_id",
+    "model, task_id",
     [
         (COMPACT_MODEL, "click_approve"),
         (SPENDING_APPROVAL_MODEL, "click_aprove"),
@@ -152,5 +150,5 @@ def test_enclosing_loops_on_a_looping_subprocess():
     ],
     ids=["non-bpmn", "unknown-task", "irreducible", "parallel-multi-instance"],
 )
-def test_enclosing_loops_is_unknown(model: str, model_event_id: str):
-    assert enclosing_loops(model, model_event_id) is None
+def test_enclosing_loops_is_unknown(model: str, task_id: str):
+    assert enclosing_loops(model, task_id) is None

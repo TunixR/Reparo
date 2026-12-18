@@ -170,7 +170,7 @@ async def test_a_run_exits_with_how_the_recovery_ended(
 
     assert await runner.run() == status
 
-    assert json.loads(websocket.sent[0])["contract_version"] == 2
+    assert json.loads(websocket.sent[0])["contract_version"] == 3
     assert _events(runner)[0] == ("outbound", "initial_payload")
     assert runner.config.log_json.exists()
 

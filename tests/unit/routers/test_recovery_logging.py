@@ -86,7 +86,7 @@ def test_recovery_turn_is_traced_without_lifecycle_logs(
     ) -> NodeRun:
         invocation_state[CONTINUATION_STATE_KEY] = Continuation(
             process_finished=False,
-            continue_from_model_event_id="click_submit",
+            continue_from_task_id="click_submit",
             loop_iteration=[],
         )
         return NodeRun(output=ResponseToRPA(success=True))
@@ -141,8 +141,8 @@ def test_invalid_payload_logs_field_paths_not_values(
     caplog.set_level(logging.INFO)
     secret_value = "do-not-log-this-task"
     payload = {
-        "contract_version": 2,
-        "task_name": secret_value,
+        "contract_version": 3,
+        "process_name": secret_value,
         "ui_log": [{"case_id": "1"}],
     }
 
@@ -158,7 +158,7 @@ def test_invalid_payload_logs_field_paths_not_values(
     invalid = events["recovery.payload_invalid"]
     field_paths = _extra(invalid, RECOVERY_PAYLOAD_INVALID_FIELDS)
     assert field_paths
-    assert all(not path.startswith("task_name.") for path in field_paths)
+    assert all(not path.startswith("process_name.") for path in field_paths)
     for record in caplog.records:
         assert secret_value not in record.getMessage()
         assert secret_value not in str(

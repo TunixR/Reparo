@@ -48,7 +48,7 @@ REPORT = output_model(
     result="str",
     success="bool",
     process_finished="bool",
-    continue_from_model_event_id="str | None",
+    continue_from_task_id="str | None",
     loop_iteration="list[int]",
 )
 Triage = output_class(TRIAGE)
@@ -87,8 +87,8 @@ def agents(session: Session, mock_router: Router) -> dict[str, Agent]:
             arguments=[argument(name) for name in arguments],
         )
 
-    gateway = _agent(GATEWAY, AgentType.Agent, TRIAGE, "task_name")
-    inferer = _agent(INFERER, AgentType.Agent, INFERENCE, "task_name", "symptom")
+    gateway = _agent(GATEWAY, AgentType.Agent, TRIAGE, "process_name")
+    inferer = _agent(INFERER, AgentType.Agent, INFERENCE, "process_name", "symptom")
     continuation = _agent(
         CONTINUATION,
         AgentType.Agent,
@@ -191,14 +191,14 @@ def _inference(recovery_task: str = "Enable and click Submit") -> list[Turn]:
     return ["Inferred.", ToolCall("Inference", {"recovery_task": recovery_task})]
 
 
-def _continued(model_event_id: str = "click_approve") -> list[Turn]:
+def _continued(continue_from_task_id: str = "click_approve") -> list[Turn]:
     return [
         ToolCall(
             "set_continuation",
             {
                 "recovered": True,
                 "process_finished": False,
-                "model_event_id": model_event_id,
+                "continue_from_task_id": continue_from_task_id,
                 "loop_iteration": [2],
             },
         ),
@@ -209,7 +209,7 @@ def _continued(model_event_id: str = "click_approve") -> list[Turn]:
                 "result": "done",
                 "success": True,
                 "process_finished": False,
-                "continue_from_model_event_id": None,
+                "continue_from_task_id": None,
                 "loop_iteration": [],
             },
         ),
@@ -251,13 +251,13 @@ def test_a_linear_graph_runs_every_node_and_answers_from_the_last(
     assert message["content"] == {
         "success": True,
         "process_finished": False,
-        "continue_from_model_event_id": "click_approve",
+        "continue_from_task_id": "click_approve",
         "loop_iteration": [2],
         "variables": payload["variables"],
     }
-    assert _instruction(models[GATEWAY]) == "task_name: Invoice Processing"
+    assert _instruction(models[GATEWAY]) == "process_name: Invoice Processing"
     assert _instruction(models[INFERER]) == (
-        "task_name: Invoice Processing\nsymptom: Submit is disabled"
+        "process_name: Invoice Processing\nsymptom: Submit is disabled"
     )
     assert _instruction(models[CONTINUATION]) == (
         "recovery_task: Enable and click Submit"

@@ -9,8 +9,8 @@ from database.logging.models import RecoveryContext
 
 def _base_payload() -> dict[str, Any]:
     return {
-        "contract_version": 2,
-        "task_name": "Invoice Recovery",
+        "contract_version": 3,
+        "process_name": "Invoice Recovery",
         "platform": "uipath",
         "os": "windows",
         "variables": {"invoice_id": "INV-001"},
@@ -51,7 +51,7 @@ def test_from_payload_maps_core_fields() -> None:
     payload = _base_payload()
     context = RecoveryContext.from_payload(payload=payload)
 
-    assert context.task_name == "Invoice Recovery"
+    assert context.process_name == "Invoice Recovery"
     assert context.platform == "uipath"
     assert context.os == "windows"
     assert context.variables == {"invoice_id": "INV-001"}
@@ -90,7 +90,7 @@ def test_to_payload_roundtrip_preserves_normalized_shape() -> None:
     context = RecoveryContext.from_payload(payload=payload)
     converted_payload = context.model_dump()
 
-    assert converted_payload["task_name"] == "Invoice Recovery"
+    assert converted_payload["process_name"] == "Invoice Recovery"
     assert converted_payload["ui_log"][0]["case_id"] == "CASE-1"
     assert converted_payload["ui_log"][0]["event_id"] == "EVT-1"
     assert converted_payload["ui_log"][0]["activity_name"] is None

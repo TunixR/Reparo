@@ -59,7 +59,7 @@ def _report(success: bool, **overrides: Any) -> ToolCall:
             "result": "done",
             "success": success,
             "process_finished": False,
-            "continue_from_model_event_id": None,
+            "continue_from_task_id": None,
             "loop_iteration": [],
         }
         | overrides,
@@ -72,7 +72,7 @@ def _gateway_report(success: bool, **overrides: Any) -> ToolCall:
         {
             "success": success,
             "process_finished": False,
-            "continue_from_model_event_id": None,
+            "continue_from_task_id": None,
             "loop_iteration": [],
         }
         | overrides,
@@ -80,7 +80,7 @@ def _gateway_report(success: bool, **overrides: Any) -> ToolCall:
 
 
 def _continuation(
-    model_event_id: str | None,
+    continue_from_task_id: str | None,
     loop_iteration: list[int],
     process_finished: bool = False,
     recovered: bool = True,
@@ -90,7 +90,7 @@ def _continuation(
         {
             "recovered": recovered,
             "process_finished": process_finished,
-            "model_event_id": model_event_id,
+            "continue_from_task_id": continue_from_task_id,
             "loop_iteration": loop_iteration,
         },
     )
@@ -141,14 +141,14 @@ def agents(
             result="str",
             success="bool",
             process_finished="bool",
-            continue_from_model_event_id="str | None",
+            continue_from_task_id="str | None",
             loop_iteration="list[int]",
         ),
         input_type=Agent.InputType.TEXT,
         router=mock_router,
         router_id=mock_router.id,
         type=AgentType.Agent,
-        arguments=[argument("task_name")],
+        arguments=[argument("process_name")],
     )
     gateway = Agent(
         id=uuid.uuid4(),
@@ -159,14 +159,14 @@ def agents(
             "ResponseToRPA",
             success="bool",
             process_finished="bool",
-            continue_from_model_event_id="str | None",
+            continue_from_task_id="str | None",
             loop_iteration="list[int]",
         ),
         input_type=Agent.InputType.TEXT,
         router=mock_router,
         router_id=mock_router.id,
         type=AgentType.Agent,
-        arguments=[argument("task_name")],
+        arguments=[argument("process_name")],
     )
     session.add_all([tool, error_agent, gateway])
     session.commit()
@@ -229,7 +229,7 @@ def _turn(exporter: InMemorySpanExporter) -> ReadableSpan:
 
 
 def _call_error_agent() -> ToolCall:
-    return ToolCall(ERROR_AGENT_TOOL, {"task_name": "spending_approval"})
+    return ToolCall(ERROR_AGENT_TOOL, {"process_name": "spending_approval"})
 
 
 @pytest.fixture
@@ -241,7 +241,7 @@ def spending_payload(valid_recovery_payload: dict[str, Any]) -> dict[str, Any]:
     payload["errored_act"] = errored_act | {
         "event_id": "8",
         "event_name": "Click Approve #2",
-        "model_event_id": "click_approve",
+        "task_id": "click_approve",
     }
     return payload
 
@@ -258,7 +258,7 @@ def test_invalid_continuation_is_corrected_inside_the_agent_loop(
         gateway_turns=[
             _call_error_agent(),
             "Routed.",
-            _gateway_report(True, continue_from_model_event_id="8"),
+            _gateway_report(True, continue_from_task_id="8"),
         ],
         error_turns=[
             # A UI log event_id, then a hallucinated task, then the valid one.
@@ -266,7 +266,7 @@ def test_invalid_continuation_is_corrected_inside_the_agent_loop(
             _continuation("click_aprove", [2]),
             _continuation("click_approve", [2]),
             "Recovered.",
-            _report(True, continue_from_model_event_id="something_else"),
+            _report(True, continue_from_task_id="something_else"),
         ],
     )
 
@@ -276,7 +276,7 @@ def test_invalid_continuation_is_corrected_inside_the_agent_loop(
     assert message["content"] == {
         "success": True,
         "process_finished": False,
-        "continue_from_model_event_id": "click_approve",
+        "continue_from_task_id": "click_approve",
         "loop_iteration": [2],
         "variables": spending_payload["variables"],
     }
@@ -360,7 +360,7 @@ def test_a_failed_agent_graph_is_done_without_success(
     assert message["content"] == {
         "success": False,
         "process_finished": False,
-        "continue_from_model_event_id": None,
+        "continue_from_task_id": None,
         "loop_iteration": [],
         "variables": spending_payload["variables"],
     }
@@ -396,7 +396,7 @@ def test_success_without_continuation_is_sent_back_to_set_it(
     assert message["content"] == {
         "success": True,
         "process_finished": True,
-        "continue_from_model_event_id": None,
+        "continue_from_task_id": None,
         "loop_iteration": [],
         "variables": spending_payload["variables"],
     }
@@ -432,7 +432,7 @@ def test_missing_continuation_is_sent_as_a_failure(
     assert message["content"] == {
         "success": False,
         "process_finished": False,
-        "continue_from_model_event_id": None,
+        "continue_from_task_id": None,
         "loop_iteration": [],
         "variables": spending_payload["variables"],
     }
@@ -471,7 +471,7 @@ def test_success_after_a_declared_failure_is_sent_as_a_failure(
     assert message["content"] == {
         "success": False,
         "process_finished": False,
-        "continue_from_model_event_id": None,
+        "continue_from_task_id": None,
         "loop_iteration": [],
         "variables": spending_payload["variables"],
     }
@@ -499,7 +499,7 @@ def test_declared_failure_is_sent_without_a_failure_reason(
     message = _recover(client, robot_key_raw, spending_payload)
 
     assert message["content"]["success"] is False
-    assert message["content"]["continue_from_model_event_id"] is None
+    assert message["content"]["continue_from_task_id"] is None
     turn = _turn(span_exporter)
     assert turn.attributes is not None
     assert "recovery.failure_reason" not in turn.attributes
@@ -525,7 +525,7 @@ def test_reported_failure_drops_a_stored_continuation(
     message = _recover(client, robot_key_raw, spending_payload)
 
     assert message["content"]["success"] is False
-    assert message["content"]["continue_from_model_event_id"] is None
+    assert message["content"]["continue_from_task_id"] is None
     assert message["content"]["loop_iteration"] == []
 
 
@@ -548,7 +548,7 @@ def test_unchecked_loop_depth_is_sent_as_given(
     message = _recover(client, robot_key_raw, payload)
 
     assert message["content"]["success"] is True
-    assert message["content"]["continue_from_model_event_id"] == "click_approve"
+    assert message["content"]["continue_from_task_id"] == "click_approve"
     assert message["content"]["loop_iteration"] == [1, 2]
 
 
@@ -570,7 +570,7 @@ def test_a_last_output_without_success_is_not_a_success(
     ) -> NodeRun:
         invocation_state[CONTINUATION_STATE_KEY] = Continuation(
             process_finished=False,
-            continue_from_model_event_id="click_submit",
+            continue_from_task_id="click_submit",
             loop_iteration=[],
         )
         return NodeRun(output=_NoSuccessReport(note="Looks recovered."))
@@ -581,7 +581,7 @@ def test_a_last_output_without_success_is_not_a_success(
 
     assert message["type"] == "done"
     assert message["content"]["success"] is False
-    assert message["content"]["continue_from_model_event_id"] is None
+    assert message["content"]["continue_from_task_id"] is None
 
 
 def test_variables_come_from_code_not_from_the_llm(

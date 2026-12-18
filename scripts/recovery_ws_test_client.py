@@ -115,7 +115,7 @@ def run_output(runner: RecoveryWsRunner) -> dict[str, Any]:
     }
     if summary.terminal_type == "done" and runner.eval_result is None:
         # The `done` message's content: success, process_finished,
-        # continue_from_model_event_id, loop_iteration and variables.
+        # continue_from_task_id, loop_iteration and variables.
         output["done"] = runner.terminal_content
     if summary.terminal_type == "error":
         output["error"] = runner.terminal_content

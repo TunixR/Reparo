@@ -76,7 +76,7 @@ def mock_agent(make_agent: Callable[..., Agent], mock_router: Router) -> Agent:
 
 
 _RECOVERY_ARGUMENTS = (
-    ("task_name", "str"),
+    ("process_name", "str"),
     ("platform", "str"),
     ("os", "str"),
     ("variables", "dict"),

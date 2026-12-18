@@ -15,7 +15,7 @@ def test_recovery_context_links_to_robot_exception(session: Session):
     session.refresh(robot_exception)
 
     recovery_context = RecoveryContext(
-        task_name="Invoice Recovery",
+        process_name="Invoice Recovery",
         platform="uipath",
         os="windows",
         variables={"invoice_id": "INV-001"},
@@ -38,8 +38,8 @@ def test_recovery_context_persists_normalized_payload_fields(session: Session):
 
     recovery_context = RecoveryContext.from_payload(
         payload={
-            "contract_version": 2,
-            "task_name": "Invoice Recovery",
+            "contract_version": 3,
+            "process_name": "Invoice Recovery",
             "platform": "uipath",
             "os": "windows",
             "variables": {"invoice_id": "INV-001"},
@@ -83,7 +83,7 @@ def test_recovery_context_persists_normalized_payload_fields(session: Session):
         select(RecoveryContext).where(RecoveryContext.id == recovery_context.id)
     ).one()
     assert stored_context.robot_exception_id == robot_exception.id
-    assert stored_context.task_name == "Invoice Recovery"
+    assert stored_context.process_name == "Invoice Recovery"
     assert stored_context.platform == "uipath"
     assert stored_context.os == "windows"
     assert stored_context.variables == {"invoice_id": "INV-001"}
@@ -102,7 +102,7 @@ def test_recovery_context_persists_normalized_payload_fields(session: Session):
 
 def test_recovery_context_to_payload_returns_normalized_shape():
     recovery_context = RecoveryContext(
-        task_name="Invoice Recovery",
+        process_name="Invoice Recovery",
         platform="uipath",
         os="windows",
         variables={"invoice_id": "INV-001"},
@@ -141,7 +141,7 @@ def test_recovery_context_to_payload_returns_normalized_shape():
 
     payload = recovery_context.model_dump()
 
-    assert payload["task_name"] == "Invoice Recovery"
+    assert payload["process_name"] == "Invoice Recovery"
     assert payload["variables"]["invoice_id"] == "INV-001"
     assert payload["ui_log"][0]["case_id"] == "CASE-1"
     assert payload["ui_log"][0]["event_id"] == "EVT-1"
@@ -154,8 +154,8 @@ def test_recovery_context_to_payload_returns_normalized_shape():
 
 def test_recovery_context_from_payload_accepts_nullable_fields() -> None:
     recovery_payload = {
-        "contract_version": 2,
-        "task_name": "Invoice Recovery",
+        "contract_version": 3,
+        "process_name": "Invoice Recovery",
         "platform": "uipath",
         "os": "windows",
         "variables": {},

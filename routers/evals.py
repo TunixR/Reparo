@@ -76,7 +76,7 @@ class ContinuationOutput(TemplateModel):
         description="Whether the recovery task was fulfilled, so the robot can continue.",
     )
     process_finished: SkipJsonSchema[bool] = False
-    continue_from_model_event_id: SkipJsonSchema[str | None] = None
+    continue_from_task_id: SkipJsonSchema[str | None] = None
     loop_iteration: SkipJsonSchema[list[int]] = Field(default_factory=list)
 
 
@@ -92,23 +92,23 @@ The recovery will most likely not line up with the process model exactly, as the
 You will be provided with:
 1. The recovery task that was attempted
 2. The trace information from the recovery attempt
-3. The error information from the failed activity, with its `model_event_id` (the task of the model it performed) when the robot sent it
-4. The process model, whose task ids are model event ids
+3. The error information from the Errored activity (`errored_act`), with its `task_id` (the Task of the model it performed) when the robot sent it
+4. The process model, whose task ids are Task ids
 
 How to name the continuation with `set_continuation(recovered=true, ...)`:
-- `model_event_id` is the id of the task in the process model the robot runs next, exactly as the model writes it (e.g. the `id` attribute of a BPMN task). It is never a UI log `event_id`, which counts occurrences in this run, nor a position in the model.
-- Naming the errored task means "retry it"; naming an earlier one means "go back".
-- `loop_iteration` has one 0-based pass per loop enclosing that task, outermost first, and is [] when the task is in no loop. Read the current passes off the errored entry: a ` #<n>` suffix on its `event_name` per enclosing loop, outermost first. If the recovery moved on to the next pass of a loop, count it.
+- `continue_from_task_id` is the Task id of the Task in the process model the robot runs next, exactly as the model writes it (e.g. the `id` attribute of a BPMN task). It is never a UI log `event_id`, which names one Event of this run, nor a position in the model.
+- Naming the errored Task means "retry it"; naming an earlier one means "go back".
+- `loop_iteration` has one 0-based pass per loop enclosing that Task, outermost first, and is [] when the Task is in no loop. Read the current passes off the errored entry: a ` #<n>` suffix on its `event_name` per enclosing loop, outermost first. If the recovery moved on to the next pass of a loop, count it.
 - If the recovery completed the rest of the process, so the robot has nothing left to run, call it with `process_finished` true.
 - If the tool rejects the continuation, correct it as its error says and call it again until it returns `ok`. Only `set_continuation` decides the continuation; your report can't change it.
 
-For example, in a process that loops over pending requests (loop `each_request`) and clicks Approve (task `click_approve`) for each, a robot that failed clicking Approve on the third request (`event_name` "Click Approve #2"):
-- couldn't click Approve, the robot should retry it: `set_continuation(recovered=true, process_finished=false, model_event_id="click_approve", loop_iteration=[2])`;
-- clicked Approve, the robot continues after it with `back_to_list`: `set_continuation(recovered=true, process_finished=false, model_event_id="back_to_list", loop_iteration=[2])`;
-- approved and went back to the list, the robot opens the next request: `set_continuation(recovered=true, process_finished=false, model_event_id="open_request", loop_iteration=[3])`;
-- finished every remaining request itself: `set_continuation(recovered=true, process_finished=true, model_event_id=null, loop_iteration=[])`.
+For example, in a process that loops over pending requests (loop `each_request`) and clicks Approve (Task `click_approve`) for each, a robot that failed clicking Approve on the third request (`event_name` "Click Approve #2"):
+- couldn't click Approve, the robot should retry it: `set_continuation(recovered=true, process_finished=false, continue_from_task_id="click_approve", loop_iteration=[2])`;
+- clicked Approve, the robot continues after it with `back_to_list`: `set_continuation(recovered=true, process_finished=false, continue_from_task_id="back_to_list", loop_iteration=[2])`;
+- approved and went back to the list, the robot opens the next request: `set_continuation(recovered=true, process_finished=false, continue_from_task_id="open_request", loop_iteration=[3])`;
+- finished every remaining request itself: `set_continuation(recovered=true, process_finished=true, continue_from_task_id=null, loop_iteration=[])`.
 
-If the recovery task has NOT been fulfilled, call `set_continuation(recovered=false, process_finished=false, model_event_id=null, loop_iteration=[])` and report `success` false.
+If the recovery task has NOT been fulfilled, call `set_continuation(recovered=false, process_finished=false, continue_from_task_id=null, loop_iteration=[])` and report `success` false.
 
 You can't report `success` true without a continuation accepted by `set_continuation`."""
 

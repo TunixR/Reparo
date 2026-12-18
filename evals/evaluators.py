@@ -179,7 +179,7 @@ class TaskIdentificationEvaluator(_ParsedOutputEvaluator):
         errored_act = input_payload.get("errored_act", {})
 
         prompt = (
-            f"task_name: {input_payload.get('task_name', '')},\n"
+            f"process_name: {input_payload['process_name']},\n"
             f"platform={input_payload.get('platform', '')},\n"
             f"os={input_payload.get('os', '')},\n"
             f"variables={json.dumps(input_payload.get('variables', {}))},\n"

@@ -126,7 +126,9 @@ def test_record_exception_sanitizes_message_override() -> None:
                 raise ValueError("raw value=super-secret")
             except ValueError as exc:
                 record_exception(
-                    span, exc, message="Invalid recovery payload: fields=['task_name']"
+                    span,
+                    exc,
+                    message="Invalid recovery payload: fields=['process_name']",
                 )
     finally:
         provider.force_flush()
@@ -138,7 +140,7 @@ def test_record_exception_sanitizes_message_override() -> None:
     assert event.attributes is not None
     assert (
         event.attributes["exception.message"]
-        == "Invalid recovery payload: fields=['task_name']"
+        == "Invalid recovery payload: fields=['process_name']"
     )
     assert "super-secret" not in str(event.attributes["exception.stacktrace"])
 

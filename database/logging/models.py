@@ -375,7 +375,7 @@ class RecoveryActivityFields(SQLModel):
     activity_id: str | None = Field(default=None)
     event_id: str = Field(default="")
     event_name: str | None = Field(default=None)
-    model_event_id: str | None = Field(default=None)
+    task_id: str | None = Field(default=None)
     activity_name: str | None = Field(default=None)
     action_type: str = Field(default="")
     application: str | None = Field(default=None)
@@ -439,7 +439,7 @@ class RecoveryContext(SQLModel, table=True):
         sa_relationship_kwargs={"uselist": False}, back_populates="recovery_context"
     )
 
-    task_name: str = Field(default="")
+    process_name: str = Field(default="")
     platform: str = Field(default="")
     os: str = Field(default="")
     variables: dict[str, Any] = Field(default_factory=dict, sa_type=JSONB)
@@ -483,7 +483,7 @@ class RecoveryContext(SQLModel, table=True):
         )
 
         recovery_context = cls(
-            task_name=parsed_payload.task_name,
+            process_name=parsed_payload.process_name,
             platform=parsed_payload.platform,
             os=parsed_payload.os,
             variables=parsed_payload.variables,

@@ -95,8 +95,8 @@ sequenceDiagram
    which reports no `success`. A UI exception goes on to the Recovery Inferer, which writes the recovery task
    the GUI agent runs; then to the GUI agent, which acts on the desktop and reports what happened;
    then to the Continuation Inferer, which states whether the process was repaired and, if so,
-   names the Event of the process model the robot should run next. It can only do so through the
-   `set_continuation` tool (`agent_tools/utils.py`), which checks the Event against the model and the
+   names the Task of the process model the robot should run next. It can only do so through the
+   `set_continuation` tool (`agent_tools/utils.py`), which checks the Task against the model and the
    loop passes against the loops enclosing it (`agent_tools/process_model.py`). A wrong guess comes
    back to the agent as a correction, so it is fixed inside the agent loop instead of failing the
    recovery. Inside a node, agents can still call sub-agents as tools.
@@ -124,22 +124,26 @@ wait for, and closes the socket. The exact fields are in the models named below 
 **The payload** (`RecoveryPayload`) describes the failed run. It opens with `contract_version`, the
 Contract version the robot speaks. The field is required and checked before the payload is
 validated and before any other payload check, persistence or agent graph lookup, on the recovery
-and the eval connection alike. Reparo speaks one Contract version at a
-time, today 2, and accepts only that JSON integer: a missing or `null` version, another number, or
-anything that isn't an integer (`"2"`, `2.0`, `true`) is refused, and so is a payload that is JSON
-but not an object. The refusal's content names the version Reparo speaks and the one received. The
-version is not stored with the recovery context.
+and the eval connection alike. Reparo speaks one Contract version at a time, today 3, and accepts
+only that JSON integer: a missing or `null` version, another number, or anything that isn't an
+integer (`"3"`, `3.0`, `true`) is refused, and so is a payload that is JSON but not an object. The
+refusal's content names the version Reparo speaks and the one received. The version is not stored
+with the recovery context.
 
-Three kinds of id appear in the payload, and they mean different things:
+`process_name` is the **Process name**: the name the author gives the Process, stating its business
+objective. Three kinds of id appear in the payload, and they mean different things:
 
-- `model` is the **process model**, in BPMN 2.0 XML or another textual format (such as the
-  Playwright bridge's compact outline). Its Event ids are **model event ids**: stable across runs and
-  loop passes.
-- Each UI log entry and the failed activity have an `event_id`, which only identifies that
-  **occurrence** in this run (an Event performed three times in a loop has three), and an optional
-  `model_event_id` naming the Event it performed. When `model_event_id` is missing, agents fall back
-  to matching `event_name` against Event names.
-- `activity_id` groups events semantically and is never a continuation target.
+- **Task id** (`task_id`). `model` is the **Process model**, in BPMN 2.0 XML or another textual
+  format (such as the Playwright bridge's compact outline). Each of its Tasks, the nodes a
+  continuation resumes at, is a BPMN task whose id is its Task id: stable across runs and loop
+  passes. Each UI log entry and the Errored activity carry an optional `task_id` naming the Task
+  they performed. When `task_id` is missing, agents fall back to matching `event_name` against Task
+  names.
+- **Event id** (`event_id`). Each UI log entry and the Errored activity is an **Event**, one
+  performance of a Task in this run, and its `event_id` only identifies that Event (a Task performed
+  three times in a loop yields three Events).
+- **Activity** (`activity_id`, `activity_name`) groups Tasks semantically and is never a continuation
+  target.
 
 `capabilities` says how the robot can be observed and driven: the modalities it supports (`vision`,
 `dom`, `a11y`), most preferred first, whether it supports Text targeting (`ocr`), and per-modality
@@ -177,8 +181,8 @@ frame) and `action` (the robot answers with a JSON result: `success`, `action_ty
 
 `done.content` tells the robot whether the recovery worked and where to resume: `success`;
 `process_finished` when the agents completed the rest of the process themselves;
-`continue_from_model_event_id`, the Event to run next (naming the failed Event means "retry it", an
-earlier one means "go back"); `loop_iteration`, one 0-based pass per loop enclosing that Event,
+`continue_from_task_id`, the Task id of the Task to run next (naming the failed Task means "retry
+it", an earlier one means "go back"); `loop_iteration`, one 0-based pass per loop enclosing that Task,
 outermost first; and `variables`, the payload's variables as the recovery left them. Without
 success there is no continuation. An `abort` cancels the agents and stores the robot's reason on
 the exception, which counts as a failed recovery; an abort sent before the payload just closes the

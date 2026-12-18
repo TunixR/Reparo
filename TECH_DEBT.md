@@ -94,8 +94,10 @@ knowingly leave one behind, add it here.
   same payload. Robots have to match two codes for one ending. The Playwright Bridge matches on
   `VALIDATION_ERROR`, so the rename is a breaking contract change (ADR 0001).
 - **What fixing it means:** drop `EVAL_VALIDATION_ERROR`, so the eval connection sends
-  `INVALID_RECOVERY_PAYLOAD`, as part of the next `contract_version` bump, through the Contract changes checklist in ReparoHome's
-  `docs/agents/issue-tracker.md`, and update the eval line in `ARCHITECTURE.md` "Robot protocol".
+  `INVALID_RECOVERY_PAYLOAD`, as part of the next `contract_version` bump after 3, through the
+  Contract changes checklist in ReparoHome's `docs/agents/issue-tracker.md`, and update the eval
+  line in `ARCHITECTURE.md` "Robot protocol". If the eval connection is retired first
+  (ReparoHome#121), the entry goes with it.
 
 ## 10. Holo models are told apart by their name
 

@@ -31,7 +31,7 @@ VARIABLES = {"pending": ["r1", "r2", "r3", "r4"], "request_id": "r3", "amount": 
 
 
 def _continuation(
-    model_event_id: str | None,
+    continue_from_task_id: str | None,
     loop_iteration: list[int],
     process_finished: bool = False,
     recovered: bool = True,
@@ -41,7 +41,7 @@ def _continuation(
         {
             "recovered": recovered,
             "process_finished": process_finished,
-            "model_event_id": model_event_id,
+            "continue_from_task_id": continue_from_task_id,
             "loop_iteration": loop_iteration,
         },
     )
@@ -92,7 +92,7 @@ def _run(
     payload = {
         "variables": VARIABLES,
         "ui_log": [],
-        "errored_act": {"event_id": "8", "model_event_id": "click_approve"},
+        "errored_act": {"event_id": "8", "task_id": "click_approve"},
         "model": model,
     }
 
@@ -126,14 +126,14 @@ def test_answer_has_the_production_shape_and_the_validated_continuation(
             _continuation("back_to_list", [2]),
             "Continuation set.",
             # The LLM's wording can't change the stored continuation.
-            _report(True, continue_from_model_event_id="click_reject"),
+            _report(True, continue_from_task_id="click_reject"),
         ],
     )
 
     assert result == {
         "success": True,
         "process_finished": False,
-        "continue_from_model_event_id": "back_to_list",
+        "continue_from_task_id": "back_to_list",
         "loop_iteration": [2],
         # From code: the payload's variables as the GUI agent left them.
         "variables": VARIABLES | {"request_id": "r4"},
@@ -173,7 +173,7 @@ def test_success_without_continuation_is_sent_back_to_set_it(
 
     assert result["success"] is True
     assert result["process_finished"] is True
-    assert result["continue_from_model_event_id"] is None
+    assert result["continue_from_task_id"] is None
     assert result["loop_iteration"] == []
     prompts = [
         block.get("text")
@@ -198,7 +198,7 @@ def test_missing_continuation_is_scored_as_a_failure(
     )
 
     assert result["success"] is False
-    assert result["continue_from_model_event_id"] is None
+    assert result["continue_from_task_id"] is None
     assert result["loop_iteration"] == []
     assert scripted.calls == 1 + MAX_REQUIRED_TOOL_REMINDERS + 1
     assert span.attributes is not None
@@ -216,7 +216,7 @@ def test_unfulfilled_task_is_scored_as_a_failure(
     )
 
     assert result["success"] is False
-    assert result["continue_from_model_event_id"] is None
+    assert result["continue_from_task_id"] is None
     assert scripted.calls == 3
     assert span.attributes is not None
     assert "recovery.failure_reason" not in span.attributes
@@ -233,7 +233,7 @@ def test_reported_failure_drops_a_stored_continuation(
 
     assert result["success"] is False
     assert result["process_finished"] is False
-    assert result["continue_from_model_event_id"] is None
+    assert result["continue_from_task_id"] is None
     assert result["loop_iteration"] == []
 
 
@@ -247,7 +247,7 @@ def test_depth_is_not_checked_on_a_textual_model(
         model=COMPACT_MODEL,
     )
 
-    assert result["continue_from_model_event_id"] == "click_approve"
+    assert result["continue_from_task_id"] == "click_approve"
     assert result["loop_iteration"] == [1, 2]
 
 

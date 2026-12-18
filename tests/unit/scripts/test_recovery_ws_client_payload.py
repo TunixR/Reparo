@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
-PAYLOAD: dict[str, Any] = {"task_name": "Approve", "model": "<process/>"}
+from agent_tools.utils import CONTINUATION_STATE_KEY, Continuation
+from database.agent_graphs.runner import NodeRun
+from database.agents.behaviours import AgentBehaviour
+from database.agents.models import Agent
+from scripts.recovery_ws_client.payloads import load_payload_by_id
+from templates.gateway import ResponseToRPA
+from templates.recovery_payload import RecoveryPayload
+
+PAYLOAD: dict[str, Any] = {"process_name": "Approve", "model": "<process/>"}
 
 
 @pytest.fixture
@@ -71,9 +82,58 @@ def test_payload_has_no_recovery_task_otherwise(
 @pytest.mark.parametrize(
     "catalog_payload", [PAYLOAD, PAYLOAD | {"contract_version": 1}]
 )
-def test_payload_speaks_contract_version_2_whatever_the_catalog_holds(
+def test_payload_speaks_contract_version_3_whatever_the_catalog_holds(
     runner_module: ModuleType, catalog_payload: dict[str, Any]
 ) -> None:
     runner = _runner(runner_module, eval_mode=False, task="", payload=catalog_payload)
 
-    assert runner.initial_payload()["contract_version"] == 2
+    assert runner.initial_payload()["contract_version"] == 3
+
+
+CATALOG = Path(__file__).parents[3] / "scripts" / "data" / "payloads.json"
+ROBOT_KEY_RAW = "test-robot-key-reference-client-0001"
+
+
+def _stored_recoveries() -> list[Any]:
+    """Every entry of the catalog, in file order (ids repeat, so not by id)."""
+    return [
+        pytest.param(entry["payload"], id=f"{position}-id{entry['id']}")
+        for position, entry in enumerate(json.loads(CATALOG.read_text("utf-8")))
+    ]
+
+
+@pytest.mark.parametrize("stored", _stored_recoveries())
+def test_every_stored_recovery_is_sent_as_a_valid_payload(
+    runner_module: ModuleType, stored: dict[str, Any]
+) -> None:
+    runner = _runner(runner_module, eval_mode=False, task="", payload=stored)
+
+    _ = RecoveryPayload.model_validate(runner.initial_payload())
+
+
+def test_the_server_accepts_a_stored_recovery_and_answers_done(
+    runner_module: ModuleType,
+    client: TestClient,
+    make_robot_key: Callable[..., Any],
+    gateway_agent: Agent,  # pyright: ignore[reportUnusedParameter]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _continue(_self: Any, invocation_state: Any, _input_map: Any) -> NodeRun:
+        invocation_state[CONTINUATION_STATE_KEY] = Continuation(
+            continue_from_task_id="click_submit"
+        )
+        return NodeRun(output=ResponseToRPA(success=True))
+
+    monkeypatch.setattr(AgentBehaviour, "run_node", _continue, raising=True)
+    _ = make_robot_key(name="Reference", enabled=True, key_raw=ROBOT_KEY_RAW)
+    stored = load_payload_by_id(CATALOG, 1)
+    runner = _runner(runner_module, eval_mode=False, task="", payload=stored)
+
+    with client.websocket_connect(
+        "/recovery/robot_exception/ws", headers={"X-ROBOT-KEY": ROBOT_KEY_RAW}
+    ) as ws:
+        ws.send_json(runner.initial_payload())
+        message = ws.receive_json()
+
+    assert message["type"] == "done", message
+    assert message["content"]["continue_from_task_id"] == "click_submit"

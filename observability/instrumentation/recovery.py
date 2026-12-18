@@ -42,10 +42,10 @@ def record_answer(
             attrs.RECOVERY_LOOP_ITERATION: answer.loop_iteration,
         }
     )
-    if answer.continue_from_model_event_id is not None:
+    if answer.continue_from_task_id is not None:
         span.set_attribute(
             attrs.RECOVERY_CONTINUE_FROM_MODEL_EVENT_ID,
-            brief(answer.continue_from_model_event_id),
+            brief(answer.continue_from_task_id),
         )
     if failure_reason is not None:
         span.set_attribute(attrs.RECOVERY_FAILURE_REASON, failure_reason)
@@ -135,7 +135,7 @@ class RecoveryTurnTelemetry:
     def context_built(self, context: RecoveryContext) -> None:
         self.span.set_attributes(
             {
-                attrs.RECOVERY_TASK_NAME: brief(context.task_name),
+                attrs.RECOVERY_TASK_NAME: brief(context.process_name),
                 attrs.RECOVERY_PLATFORM: context.platform,
                 attrs.RECOVERY_OS: context.os,
                 attrs.RECOVERY_PROCESS_MODEL: brief(context.model),

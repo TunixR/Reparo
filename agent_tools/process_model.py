@@ -1,11 +1,11 @@
 """Read the process model a robot sends with its recovery payload.
 
 These are plain utilities, not agent tools: the continuation tool uses them to
-check the model event id and loop passes an agent names.
+check the Task id and loop passes an agent names.
 
 `model` is BPMN 2.0 XML or another textual format (e.g. an indented outline).
-For BPMN, every task-like element is a model event whose `id` is the model
-event id. For any other format, only a substring check is possible.
+For BPMN, every task-like element is a Task whose `id` is its Task id. For any
+other format, only a substring check is possible.
 
 Loop depth (#231) is read from two kinds of loops:
 - a looping `subProcess` (`standardLoopCharacteristics`, or a sequential
@@ -68,13 +68,13 @@ _NON_NODE_TAGS = frozenset(
 _MAX_LISTED_TASKS = 50
 
 
-class ModelEventError(ValueError):
-    """The id is not a model event of the process model."""
+class TaskIdError(ValueError):
+    """The id is not the Task id of a Task of the process model."""
 
 
 @dataclass(frozen=True)
-class ModelEvent:
-    """A task of the process model."""
+class Task:
+    """A Task of the process model: one BPMN task."""
 
     id: str
     name: str | None
@@ -82,7 +82,7 @@ class ModelEvent:
 
 @dataclass(frozen=True)
 class Loop:
-    """A loop enclosing a model event."""
+    """A loop enclosing a Task."""
 
     id: str
     name: str | None
@@ -107,7 +107,7 @@ class ProcessModel:
     """A parsed BPMN process model.
 
     Attributes:
-        tasks: Model events by id, in document order.
+        tasks: Tasks by Task id, in document order.
         scopes: Every process and subprocess by id.
         parent_scope: The scope directly containing each flow node.
         looping: How each activity loops: not at all, as a loop
@@ -115,7 +115,7 @@ class ProcessModel:
             (parallel multi-instance).
     """
 
-    tasks: dict[str, ModelEvent] = field(default_factory=dict)
+    tasks: dict[str, Task] = field(default_factory=dict)
     scopes: dict[str, Scope] = field(default_factory=dict)
     parent_scope: dict[str, str] = field(default_factory=dict)
     looping: dict[str, LoopingKind] = field(default_factory=dict)
@@ -177,7 +177,7 @@ def _read_flow_node(
     elif tag == "boundaryEvent" and (attached := element.get("attachedToRef")):
         boundary_events.append((attached, node_id))
     if tag in TASK_TAGS:
-        model.tasks.setdefault(node_id, ModelEvent(node_id, element.get("name")))
+        model.tasks.setdefault(node_id, Task(node_id, element.get("name")))
     if tag in TASK_TAGS or tag in SUBPROCESS_TAGS:
         model.looping.setdefault(node_id, _looping_kind(element))
     if tag in SUBPROCESS_TAGS:
@@ -209,50 +209,50 @@ def parse_model(model: str) -> ProcessModel | None:
     return parsed
 
 
-def _describe_tasks(tasks: Iterable[ModelEvent]) -> str:
+def _describe_tasks(tasks: Iterable[Task]) -> str:
     described = [f"{t.id} ({t.name})" if t.name else t.id for t in tasks]
     if not described:
-        return "the model defines no Events"
+        return "the model defines no Tasks"
     extra = len(described) - _MAX_LISTED_TASKS
     listed = ", ".join(described[:_MAX_LISTED_TASKS])
-    return f"valid Events: {listed}" + (f", and {extra} more" if extra > 0 else "")
+    return f"valid Tasks: {listed}" + (f", and {extra} more" if extra > 0 else "")
 
 
-def check_model_event(model: str, model_event_id: str) -> None:
-    """Check that `model_event_id` names a task of `model`.
+def check_task_id(model: str, task_id: str) -> None:
+    """Check that `task_id` names a Task of `model`.
 
     For BPMN, the id must be the id of a task-like element. For any other
     format, it must appear in `model` as a substring.
 
     Raises:
-        ModelEventError: The id is not a task of the model. For BPMN, the
+        TaskIdError: The id is not a Task of the model. For BPMN, the
             message lists the valid task ids with their names.
     """
-    if not model_event_id.strip():
-        raise ModelEventError("The model event id is empty.")
+    if not task_id.strip():
+        raise TaskIdError("The Task id is empty.")
 
     parsed = parse_model(model)
     if parsed is None:
-        if model_event_id not in model:
-            raise ModelEventError(
-                f"{model_event_id!r} does not appear in the model. Use the id of an "
-                "Event exactly as the model writes it, not a UI log event_id."
+        if task_id not in model:
+            raise TaskIdError(
+                f"{task_id!r} does not appear in the model. Use the id of a "
+                "Task exactly as the model writes it, not a UI log event_id."
             )
         return
 
-    if model_event_id not in parsed.tasks:
-        raise ModelEventError(
-            f"{model_event_id!r} is not an Event of the model; "
+    if task_id not in parsed.tasks:
+        raise TaskIdError(
+            f"{task_id!r} is not a Task of the model; "
             f"{_describe_tasks(parsed.tasks.values())}."
         )
 
 
-def describe_model_event(model: str, model_event_id: str) -> ModelEvent | None:
-    """Return the BPMN task named `model_event_id`, or `None` if there is none."""
+def describe_task(model: str, task_id: str) -> Task | None:
+    """Return the Task whose id is `task_id`, or `None` if there is none."""
     parsed = parse_model(model)
     if parsed is None:
         return None
-    return parsed.tasks.get(model_event_id)
+    return parsed.tasks.get(task_id)
 
 
 def _natural_loops(scope: Scope) -> list[tuple[str, set[str]]] | None:
@@ -352,23 +352,23 @@ def _dominators(
     return dom
 
 
-def enclosing_loops(model: str, model_event_id: str) -> list[Loop] | None:
-    """Return the loops enclosing a model event, outermost first.
+def enclosing_loops(model: str, task_id: str) -> list[Loop] | None:
+    """Return the loops enclosing a Task, outermost first.
 
     Returns:
-        The loops, `[]` when the event is in no loop, or `None` when the depth
+        The loops, `[]` when the Task is in no loop, or `None` when the depth
         is unknown: `model` is not BPMN, the id is not a task, a scope is
-        irreducible, or the event is inside a parallel multi-instance activity
+        irreducible, or the Task is inside a parallel multi-instance activity
         (out of scope, #231).
     """
     parsed = parse_model(model)
-    if parsed is None or model_event_id not in parsed.tasks:
+    if parsed is None or task_id not in parsed.tasks:
         return None
 
     # The chain of elements from the outermost scope down to the task:
     # each element is a flow node of the scope it is paired with.
     chain: list[tuple[str, str]] = []
-    element = model_event_id
+    element = task_id
     while (scope_id := parsed.parent_scope.get(element)) is not None:
         chain.append((scope_id, element))
         if scope_id not in parsed.parent_scope:
@@ -396,7 +396,7 @@ def enclosing_loops(model: str, model_event_id: str) -> list[Loop] | None:
         if looping == "unsupported":
             return None
         if looping == "loop":
-            if element == model_event_id:
+            if element == task_id:
                 # A looping task: whether it encloses itself isn't defined (#231).
                 return None
             loops.append(Loop(element, scope.nodes.get(element), "subprocess"))

@@ -17,7 +17,7 @@ class _RecoveryEvent(TemplateModel):
     activity_name: str | None
     event_id: str
     event_name: str | None
-    model_event_id: str | None = None
+    task_id: str | None = None
     action_type: str
     application: str | None
     input: str | None
@@ -33,7 +33,7 @@ class _RecoveryEvent(TemplateModel):
             return value
         raise ValueError("id fields must be str or int")
 
-    @field_validator("activity_id", "model_event_id", mode="before")
+    @field_validator("activity_id", "task_id", mode="before")
     @classmethod
     def normalize_optional_id(cls, value: str | int | None) -> str | None:
         if value is None:
@@ -98,19 +98,19 @@ class RecoveryCapabilities(TemplateModel):
         return value
 
 
-ContractVersion = Literal[2]
+ContractVersion = Literal[3]
 """The one robot contract version Reparo speaks."""
 
-CONTRACT_VERSION: Final[ContractVersion] = 2
+CONTRACT_VERSION: Final[ContractVersion] = 3
 
 
 class RecoveryPayload(TemplateModel):
     """The one message a robot sends to start a recovery.
 
-    `model` is the process model; its task ids are model event ids. UI log
-    entries and the errored activity name the task they performed through
-    `model_event_id`, while their `event_id` only identifies the occurrence in
-    this run.
+    `process_name` names the Process the robot runs. `model` is the Process
+    model; its task ids are Task ids. Each UI log entry and the errored activity
+    is an Event: it names the Task it performed through `task_id`, while its
+    `event_id` identifies that Event, one performance of the Task in this run.
 
     `contract_version` names the shape of the robot contract the payload follows.
     It is checked before the payload is validated, and only `CONTRACT_VERSION`
@@ -124,7 +124,7 @@ class RecoveryPayload(TemplateModel):
     model_config = ConfigDict(extra="forbid")
 
     contract_version: ContractVersion
-    task_name: str
+    process_name: str
     platform: str
     os: str
     variables: dict[str, Any] = Field(default_factory=dict)
@@ -155,7 +155,7 @@ class RecoveryInputs(TemplateModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_name: str
+    process_name: str
     platform: str
     os: str
     variables: dict[str, Any]

@@ -178,7 +178,7 @@ INFERRED: list[Turn] = [
         "RecoveryInference",
         {
             "failure_kind": "navigation",
-            "failed_model_event_id": "click_approve",
+            "failed_task_id": "click_approve",
             "loop_passes": [2],
             "recovery_task": "Approve the current spending request",
             "rationale": "A later pass, so only the current request.",
@@ -195,7 +195,7 @@ CONTINUED: list[Turn] = [
         {
             "recovered": True,
             "process_finished": False,
-            "model_event_id": "back_to_list",
+            "continue_from_task_id": "back_to_list",
             "loop_iteration": [2],
         },
     ),
@@ -231,7 +231,7 @@ def test_a_ui_failure_runs_all_four_nodes_and_is_recovered(
     assert message["content"] == {
         "success": True,
         "process_finished": False,
-        "continue_from_model_event_id": "back_to_list",
+        "continue_from_task_id": "back_to_list",
         "loop_iteration": [2],
         "variables": payload["variables"],
     }

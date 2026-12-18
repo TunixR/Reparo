@@ -10,7 +10,7 @@ import pytest
 
 from scripts.recovery_ws_client.payloads import load_payload_by_id
 
-BARE = {"task_name": "Approve", "ui_log": [], "errored_act": "click"}
+BARE = {"process_name": "Approve", "ui_log": [], "errored_act": "click"}
 
 
 def _catalog(tmp_path: Path, content: Any) -> Path:

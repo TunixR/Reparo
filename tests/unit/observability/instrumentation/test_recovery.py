@@ -15,7 +15,7 @@ ROBOT_KEY_ID = UUID(int=7)
 
 
 class _Payload(BaseModel):
-    task_name: str
+    process_name: str
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def _turn_span(exporter: InMemorySpanExporter) -> ReadableSpan:
 
 def _validation_failure() -> Exception:
     try:
-        _Payload.model_validate({"task_name": 1})
+        _Payload.model_validate({"process_name": 1})
     except ValidationError as exc:
         try:
             raise RuntimeError("invalid payload input=do-not-export") from exc
@@ -107,7 +107,7 @@ def test_invalid_payload_exports_field_paths_only(
     span = _turn_span(exporter)
     attributes = span.attributes or {}
     assert attributes["recovery.outcome"] == "invalid_payload"
-    assert list(attributes["recovery.payload.invalid_fields"]) == ["task_name"]  # pyright: ignore[reportArgumentType]
+    assert list(attributes["recovery.payload.invalid_fields"]) == ["process_name"]  # pyright: ignore[reportArgumentType]
     [event] = span.events
     assert "do-not-export" not in str(event.attributes)
 

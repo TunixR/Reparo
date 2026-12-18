@@ -8,9 +8,9 @@ from strands import ToolContext, tool
 
 from agent_tools.process_model import (
     Loop,
-    ModelEventError,
-    check_model_event,
-    describe_model_event,
+    TaskIdError,
+    check_task_id,
+    describe_task,
     enclosing_loops,
 )
 from observability import attributes as attrs
@@ -25,16 +25,16 @@ class Continuation(BaseModel):
 
     Attributes:
         process_finished: The recovery completed the rest of the process.
-        continue_from_model_event_id: The task of the model the robot runs next;
+        continue_from_task_id: The Task id of the Task the robot runs next;
             `None` when the process is finished.
-        loop_iteration: 0-based passes of the loops enclosing that task,
+        loop_iteration: 0-based passes of the loops enclosing that Task,
             outermost first.
     """
 
     model_config = ConfigDict(frozen=True)
 
     process_finished: bool = False
-    continue_from_model_event_id: str | None = None
+    continue_from_task_id: str | None = None
     loop_iteration: list[int] = Field(default_factory=list)
 
 
@@ -78,16 +78,17 @@ def _describe_loops(loops: list[Loop]) -> str:
         "robot continues. This is the only way to name the continuation, and it must "
         "succeed before you finish.\n"
         "- recovered: false if the recovery failed and the process was not repaired; "
-        "pass process_finished false, model_event_id null and loop_iteration []; they "
-        "are ignored and the robot is told the recovery failed.\n"
+        "pass process_finished false, continue_from_task_id null and loop_iteration "
+        "[]; they are ignored and the robot is told the recovery failed.\n"
         "- process_finished: true if the recovery completed the rest of the process, so "
-        "the robot has nothing left to run; model_event_id and loop_iteration are then "
-        "ignored.\n"
-        "- model_event_id: the id of the task in `model` the robot runs next (a model "
-        "event id, never a UI log event_id). Naming the errored task means 'retry it'; "
-        "naming an earlier one means 'go back'.\n"
-        "- loop_iteration: one 0-based pass per loop enclosing that task, outermost "
-        "first; [] when the task is in no loop.\n"
+        "the robot has nothing left to run; continue_from_task_id and loop_iteration "
+        "are then ignored.\n"
+        "- continue_from_task_id: the Task id of the Task in `model` the robot runs "
+        "next (the id of its BPMN task, never a UI log event_id, which names one "
+        "Event). Naming the errored Task means 'retry it'; naming an earlier one means "
+        "'go back'.\n"
+        "- loop_iteration: one 0-based pass per loop enclosing that Task, outermost "
+        "first; [] when the Task is in no loop.\n"
         "If the continuation is invalid, the error says what is wrong and what is "
         "expected: correct it and call again."
     ),
@@ -95,7 +96,7 @@ def _describe_loops(loops: list[Loop]) -> str:
 def set_continuation(
     recovered: bool,
     process_finished: bool,
-    model_event_id: str | None,
+    continue_from_task_id: str | None,
     loop_iteration: list[int],
     tool_context: ToolContext,
 ) -> str:
@@ -117,48 +118,46 @@ def set_continuation(
             "The process model must be provided in the invocation state."
         )
 
-    model_event_id = _checked_model_event_id(model, model_event_id)
-    loops = _check_loop_iteration(model, model_event_id, loop_iteration)
+    task_id = _checked_task_id(model, continue_from_task_id)
+    loops = _check_loop_iteration(model, task_id, loop_iteration)
 
     state[CONTINUATION_STATE_KEY] = Continuation(
-        continue_from_model_event_id=model_event_id, loop_iteration=loop_iteration
+        continue_from_task_id=task_id, loop_iteration=loop_iteration
     )
     if loops is None:
         trace.get_current_span().add_event(attrs.EVENT_LOOP_DEPTH_UNCHECKED)
 
-    event = describe_model_event(model, model_event_id)
-    target = (
-        f"{model_event_id} ({event.name})" if event and event.name else model_event_id
-    )
+    task = describe_task(model, task_id)
+    target = f"{task_id} ({task.name})" if task and task.name else task_id
     return (
         f"ok: the robot continues from {target}, "
         f"{_describe_position(loops, loop_iteration)}."
     )
 
 
-def _checked_model_event_id(model: str, model_event_id: str | None) -> str:
-    """`model_event_id`, checked to name a task of `model`.
+def _checked_task_id(model: str, task_id: str | None) -> str:
+    """`task_id`, checked to name a Task of `model`.
 
     Raises:
-        ValidationError: The id is missing or not a task of the model.
+        ValidationError: The id is missing or not a Task of the model.
     """
-    if model_event_id is None or not model_event_id.strip():
+    if task_id is None or not task_id.strip():
         raise _invalid(
-            "model_event_id",
-            model_event_id,
-            "model_event_id is required unless process_finished is true.",
+            "continue_from_task_id",
+            task_id,
+            "continue_from_task_id is required unless process_finished is true.",
         )
     try:
-        check_model_event(model, model_event_id)
-    except ModelEventError as exc:
-        raise _invalid("model_event_id", model_event_id, str(exc)) from exc
-    return model_event_id
+        check_task_id(model, task_id)
+    except TaskIdError as exc:
+        raise _invalid("continue_from_task_id", task_id, str(exc)) from exc
+    return task_id
 
 
 def _check_loop_iteration(
-    model: str, model_event_id: str, loop_iteration: list[int]
+    model: str, task_id: str, loop_iteration: list[int]
 ) -> list[Loop] | None:
-    """Check that `loop_iteration` has one 0-based pass per loop enclosing the task.
+    """Check that `loop_iteration` has one 0-based pass per loop enclosing the Task.
 
     Returns:
         The enclosing loops, or `None` when their depth can't be read from `model`.
@@ -173,18 +172,18 @@ def _check_loop_iteration(
             f"loop passes are 0-based and can't be negative, got {loop_iteration}.",
         )
 
-    loops = enclosing_loops(model, model_event_id)
+    loops = enclosing_loops(model, task_id)
     if loops is None or len(loops) == len(loop_iteration):
         return loops
     if loops:
         expected = (
-            f"{model_event_id} is inside {len(loops)} "
+            f"{task_id} is inside {len(loops)} "
             f"loop{'s' if len(loops) > 1 else ''} ({_describe_loops(loops)}, "
             f"outermost first), so loop_iteration needs {len(loops)} "
             f"pass{'es' if len(loops) > 1 else ''}"
         )
     else:
-        expected = f"{model_event_id} is in no loop, so loop_iteration must be []"
+        expected = f"{task_id} is in no loop, so loop_iteration must be []"
     raise _invalid(
         "loop_iteration", loop_iteration, f"{expected}, got {loop_iteration}."
     )

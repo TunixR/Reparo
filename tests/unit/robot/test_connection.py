@@ -78,12 +78,12 @@ async def _thinking(cancelled: asyncio.Event) -> str:
 @pytest.mark.asyncio
 async def test_frames_are_delivered_in_order_by_kind() -> None:
     ws = FakeAsgiWebSocket()
-    ws.push_text('{"task_name": "payload"}')
+    ws.push_text('{"process_name": "payload"}')
     ws.push_text('{"success": true}')
     ws.push_bytes(b"\xff\xd8jpeg")
 
     async with _connection(ws) as robot:
-        assert await robot.receive_text() == '{"task_name": "payload"}'
+        assert await robot.receive_text() == '{"process_name": "payload"}'
         await robot.send_json({"type": "action"})
         assert await robot.receive_json() == {"success": True}
         assert await robot.receive_bytes() == b"\xff\xd8jpeg"
