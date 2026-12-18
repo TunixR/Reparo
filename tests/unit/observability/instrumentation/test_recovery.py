@@ -9,6 +9,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import Tracer
 from pydantic import BaseModel, ValidationError
 
+from database.logging.models import RecoveryContext
 from observability.instrumentation.recovery import invalid_field_paths, recovery_turn
 
 ROBOT_KEY_ID = UUID(int=7)
@@ -60,6 +61,21 @@ def test_payload_is_described_by_shape_only(
     assert attributes["recovery.payload.ui_log_count"] == 1
     assert attributes["recovery.payload.has_errored_activity"] is False
     assert "secret" not in str(attributes)
+
+
+def test_context_names_the_process_by_its_process_name(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    context = RecoveryContext(
+        process_name="spending_approval", platform="UiPath", os="Windows"
+    )
+
+    with recovery_turn(tracer, ROBOT_KEY_ID) as turn:
+        turn.context_built(context)
+
+    attributes = _turn_span(exporter).attributes or {}
+    assert attributes["recovery.process_name"] == "spending_approval"
+    assert "recovery.task_name" not in attributes
 
 
 def test_completed_turn_sets_outcome(

@@ -75,15 +75,15 @@ def test_json_formatter_redacts_exception_and_extras() -> None:
         record = _record("failed")
         record.exc_info = sys.exc_info()
 
-    setattr(record, "recovery.task_name", "password=super-secret")
-    setattr(record, EVENT_FIELDS_ATTR, ("recovery.task_name",))
+    setattr(record, "recovery.process_name", "password=super-secret")
+    setattr(record, EVENT_FIELDS_ATTR, ("recovery.process_name",))
 
     payload = json.loads(JsonFormatter("svc").format(record))
 
     assert "hunter2" not in payload["message"]
     assert "hunter2" not in payload["exception"]
     assert "abcdef123456" not in payload["exception"]
-    assert "super-secret" not in payload["recovery.task_name"]
+    assert "super-secret" not in payload["recovery.process_name"]
     assert "[REDACTED]" in payload["exception"]
 
 

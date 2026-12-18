@@ -23,7 +23,7 @@ type AttributeValue = str | bool | int | float | Sequence[str] | None
 
 
 def brief(value: object, limit: int = TELEMETRY_MAX_TEXT_LENGTH) -> str:
-    """Bound free text (task names, process models) before it reaches telemetry."""
+    """Bound free text (Process names, process models) before it reaches telemetry."""
     text = "" if value is None else str(value)
     return text if len(text) <= limit else f"{text[: limit - 3]}..."
 
