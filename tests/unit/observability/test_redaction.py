@@ -60,7 +60,7 @@ def test_events_are_exported_with_event_name(
     log_event(
         logging.getLogger("tests.redaction"),
         "recovery.turn_failed",
-        {"recovery.id": "rid-1", "recovery.task_name": "password=hunter2"},
+        {"recovery.id": "rid-1", "recovery.process_name": "password=hunter2"},
         logging.WARNING,
     )
 
@@ -69,7 +69,7 @@ def test_events_are_exported_with_event_name(
     attributes = dict(record.attributes or {})
     assert record.event_name == "recovery.turn_failed"
     assert attributes["recovery.id"] == "rid-1"
-    assert "hunter2" not in str(attributes["recovery.task_name"])
+    assert "hunter2" not in str(attributes["recovery.process_name"])
     assert "hunter2" not in str(record.body)
     for local_only in (EVENT_FIELDS_ATTR, "trace_id", "span_id", "otel.event.name"):
         assert local_only not in attributes

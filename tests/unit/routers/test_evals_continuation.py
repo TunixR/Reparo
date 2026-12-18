@@ -140,7 +140,7 @@ def test_answer_has_the_production_shape_and_the_validated_continuation(
     }
     assert span.attributes is not None
     assert span.attributes["recovery.success"] is True
-    assert span.attributes["recovery.continue_from_model_event_id"] == "back_to_list"
+    assert span.attributes["recovery.continue_from_task_id"] == "back_to_list"
     assert span.attributes["recovery.loop_iteration"] == (2,)
     assert "recovery.failure_reason" not in span.attributes
 

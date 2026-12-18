@@ -287,7 +287,7 @@ def test_invalid_continuation_is_corrected_inside_the_agent_loop(
 
     turn = _turn(span_exporter)
     assert turn.attributes is not None
-    assert turn.attributes["recovery.continue_from_model_event_id"] == "click_approve"
+    assert turn.attributes["recovery.continue_from_task_id"] == "click_approve"
     assert turn.attributes["recovery.loop_iteration"] == (2,)
     assert "recovery.failure_reason" not in turn.attributes
 

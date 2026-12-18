@@ -131,7 +131,7 @@ LogRecord `event_name` field, and only there. SigNoz has no column for that fiel
 `transform/event_name` processor (`docker/observability/collector/config.yaml`) copies it into the
 `event.name` attribute at ingestion; filter events with `attributes_string['event.name']`.
 Each attribute is exported under its key and copied into the JSON
-line; ad-hoc `extra=` values are not. Free text (task names, process models, exception messages)
+line; ad-hoc `extra=` values are not. Free text (Process names, process models, exception messages)
 is truncated to 120 characters with `brief()`.
 
 ## Recovery turn instrumentation
@@ -167,7 +167,7 @@ span. A `TextGuiAgent` reads its actions from the model's text, so its `gui.acti
 
 | Span | Attributes |
 | --- | --- |
-| `recovery.turn` | `robot_key.id`, `agent_graph.id`, `recovery.id`, `recovery.outcome` (`success`, `completed_unsuccessful`, `invalid_payload`, `client_disconnected`, `no_agent_graph`, `internal_error`, `robot_aborted`), `recovery.success`, `recovery.process_finished`, `recovery.continue_from_model_event_id`, `recovery.loop_iteration`, `recovery.failure_reason` (`missing_continuation`, `not_recovered`, `agent_graph_failed`), `recovery.task_name`, `recovery.platform`, `recovery.os`, `recovery.process_model`, `recovery.payload.size`, `recovery.payload.ui_log_count`, `recovery.payload.has_errored_activity`, `recovery.payload.invalid_fields`; span events `missing_continuation`, `not_recovered` or `agent_graph_failed`, and `robot_aborted` with `recovery.abort.code` and `recovery.abort.description` (bounded). The `set_continuation` tool span gets a `loop_depth_unchecked` event when the loop depth can't be read off the model |
+| `recovery.turn` | `robot_key.id`, `agent_graph.id`, `recovery.id`, `recovery.outcome` (`success`, `completed_unsuccessful`, `invalid_payload`, `client_disconnected`, `no_agent_graph`, `internal_error`, `robot_aborted`), `recovery.success`, `recovery.process_finished`, `recovery.continue_from_task_id`, `recovery.loop_iteration`, `recovery.failure_reason` (`missing_continuation`, `not_recovered`, `agent_graph_failed`), `recovery.process_name`, `recovery.platform`, `recovery.os`, `recovery.process_model`, `recovery.payload.size`, `recovery.payload.ui_log_count`, `recovery.payload.has_errored_activity`, `recovery.payload.invalid_fields`; span events `missing_continuation`, `not_recovered` or `agent_graph_failed`, and `robot_aborted` with `recovery.abort.code` and `recovery.abort.description` (bounded). The `set_continuation` tool span gets a `loop_depth_unchecked` event when the loop depth can't be read off the model |
 | `recovery.persist` | none |
 | `agent_graph.run` | `agent_graph.id`, `agent_graph.name`, `agent_graph.outcome` (`completed`, `max_node_executions`, `execution_timeout`, `node_cancelled`, `error`, `cancelled` when the robot aborts or goes away), `agent_graph.nodes_run` (completed node executions), `agent_graph.terminal_node.key` (the last completed node, if any); `ERROR` status for `node_cancelled` and `error` |
 | `agent_graph.node` | `agent_graph.node.key`, `agent.id`, `agent_graph.node.execution_index` (from 0 in run order); `gui.recovery_task.name` and `gui.task.*` when its agent is a GUI agent; an error that escapes the node sets `error.type` and `ERROR` status (the agent's own span records the exception) |
@@ -176,7 +176,7 @@ span. A `TextGuiAgent` reads its actions from the model's text, so its `gui.acti
 | `gui.action` | `gui.action.iteration`, `gui.action.type`, `gui.action.success`; failed actions carry a redacted exception without the action inputs. A failed action is handed back to the model (as a tool error to a `TooledGuiAgent`, in the next message to a `TextGuiAgent`), so it does not end the task |
 | `gui.screenshot` | `gui.screenshot.width`, `gui.screenshot.height`, `gui.screenshot.size` |
 | `POST /recovery/report_result/{recovery_id}` | `recovery.id`, `robot_key.id`, `recovery.success` |
-| `recovery.eval` (`/evals/recovery/ws`) | `robot_key.id`, `agent.id`, and the answer as on `recovery.turn`: `recovery.success`, `recovery.process_finished`, `recovery.continue_from_model_event_id`, `recovery.loop_iteration`, `recovery.failure_reason` with its span event; `recovery.outcome` `robot_aborted` and its span event when the robot aborts; unexpected failures carry a redacted exception |
+| `recovery.eval` (`/evals/recovery/ws`) | `robot_key.id`, `agent.id`, and the answer as on `recovery.turn`: `recovery.success`, `recovery.process_finished`, `recovery.continue_from_task_id`, `recovery.loop_iteration`, `recovery.failure_reason` with its span event; `recovery.outcome` `robot_aborted` and its span event when the robot aborts; unexpected failures carry a redacted exception |
 
 Log events:
 
