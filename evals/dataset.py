@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from strands_evals import Case
 
@@ -43,6 +43,7 @@ def _load_task_identification_cases() -> list[Case[str, str]]:
 
     cases: list[Case[str, str]] = []
     for payload, gt in zip(payloads, ground_truths, strict=True):
+        _check_version_3_names(gt["id"], payload, gt)
         expected = json.dumps(
             {
                 "validity": gt.get("validity", True),
@@ -58,12 +59,43 @@ def _load_task_identification_cases() -> list[Case[str, str]]:
                 expected_output=expected,
                 metadata={
                     "category": "task_identification",
-                    "task_name": gt.get("task_name", payload.get("task_name", "")),
+                    "process_name": gt.get("process_name", payload["process_name"]),
                 },
             )
         )
 
     return cases
+
+
+# A field contract version 2 named differently, by its old name.
+VERSION_3_NAMES = {"task_name": "process_name", "model_event_id": "task_id"}
+
+
+def _check_version_3_names(
+    case_id: str, payload: dict[str, Any], ground_truth: dict[str, Any]
+) -> None:
+    """Refuse a case still written in contract version 2's names.
+
+    Raises ``ValueError`` naming the version 3 field to rename the old one to.
+    """
+    records = [
+        ("the payload", payload),
+        ("the ground truth", ground_truth),
+        *(
+            (f"ui_log entry {i}", entry)
+            for i, entry in enumerate(payload.get("ui_log") or [])
+        ),
+        ("errored_act", payload.get("errored_act") or {}),
+    ]
+    for where, record in records:
+        for old, new in VERSION_3_NAMES.items():
+            if old in record:
+                raise ValueError(
+                    f"Case {case_id}: {where} has `{old}`; rename it to `{new}`"
+                    " (contract version 3)."
+                )
+    if "process_name" not in payload:
+        raise ValueError(f"Case {case_id}: the payload has no `process_name`.")
 
 
 def _load_error_filtering_cases() -> list[Case[str, str]]:

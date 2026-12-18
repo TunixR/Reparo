@@ -55,7 +55,7 @@ GUI_ARGUMENTS: list[FieldSpec] = FIELD_SPECS.validate_python(
         {
             "name": "model",
             "type": "str",
-            "description": "Process model, in BPMN XML or another textual format, whose task ids are the model event ids that model_event_id refers to.",
+            "description": "Process model, in BPMN XML or another textual format, whose task ids are the Task ids that task_id refers to.",
         },
     ]
 )

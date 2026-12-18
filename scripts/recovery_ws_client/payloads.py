@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-BARE_PAYLOAD_KEYS = ("task_name", "ui_log", "errored_act")
+BARE_PAYLOAD_KEYS = ("process_name", "ui_log", "errored_act")
 
 
 def _read_catalog(payload_file: Path) -> list[Any]:

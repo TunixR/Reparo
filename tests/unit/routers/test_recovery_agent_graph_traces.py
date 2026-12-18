@@ -50,7 +50,7 @@ REPORT = output_model(
     result="str",
     success="bool",
     process_finished="bool",
-    continue_from_model_event_id="str | None",
+    continue_from_task_id="str | None",
     loop_iteration="list[int]",
 )
 
@@ -87,8 +87,8 @@ def agents(session: Session, mock_router: Router) -> dict[str, Agent]:
             arguments=[argument(name) for name in arguments],
         )
 
-    gateway = _agent(GATEWAY, AgentType.Agent, TRIAGE, "task_name")
-    inferer = _agent(INFERER, AgentType.Agent, INFERENCE, "task_name", "symptom")
+    gateway = _agent(GATEWAY, AgentType.Agent, TRIAGE, "process_name")
+    inferer = _agent(INFERER, AgentType.Agent, INFERENCE, "process_name", "symptom")
     helper = _agent(HELPER, AgentType.Agent, HINT, "symptom")
     continuation = _agent(
         CONTINUATION,
@@ -183,7 +183,7 @@ def _continued() -> list[Turn]:
             {
                 "recovered": True,
                 "process_finished": False,
-                "model_event_id": "click_approve",
+                "continue_from_task_id": "click_approve",
                 "loop_iteration": [2],
             },
         ),
@@ -194,7 +194,7 @@ def _continued() -> list[Turn]:
                 "result": "done",
                 "success": True,
                 "process_finished": False,
-                "continue_from_model_event_id": None,
+                "continue_from_task_id": None,
                 "loop_iteration": [],
             },
         ),

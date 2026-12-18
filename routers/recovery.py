@@ -232,7 +232,7 @@ def _recovery_inputs(recovery_context: RecoveryContext) -> dict[str, Any]:
             "activity_name": entry.activity_name,
             "event_id": entry.event_id,
             "event_name": entry.event_name,
-            "model_event_id": entry.model_event_id,
+            "task_id": entry.task_id,
             "action_type": entry.action_type,
             "application": entry.application,
             "input": entry.input,
@@ -254,7 +254,7 @@ def _recovery_inputs(recovery_context: RecoveryContext) -> dict[str, Any]:
             "activity_name": act.activity_name,
             "event_id": act.event_id,
             "event_name": act.event_name,
-            "model_event_id": act.model_event_id,
+            "task_id": act.task_id,
             "action_type": act.action_type,
             "application": act.application,
             "input": act.input,
@@ -263,7 +263,7 @@ def _recovery_inputs(recovery_context: RecoveryContext) -> dict[str, Any]:
         }
 
     return {
-        "task_name": recovery_context.task_name,
+        "process_name": recovery_context.process_name,
         "platform": recovery_context.platform,
         "os": recovery_context.os,
         "variables": recovery_context.variables,

@@ -136,7 +136,7 @@ def _run_case(
 
     return {
         "case_id": case.name,
-        "task": (case.metadata or {}).get("task_name", ""),
+        "task": (case.metadata or {}).get("process_name", ""),
         "ground_truth": json.loads(case.expected_output or "{}"),
         "agent_output": {
             "generated_task": task_output.get("generated_task"),

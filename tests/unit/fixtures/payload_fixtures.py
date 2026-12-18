@@ -8,8 +8,8 @@ import pytest
 @pytest.fixture
 def valid_recovery_payload() -> dict[str, Any]:
     return {
-        "contract_version": 2,
-        "task_name": "Invoice Processing",
+        "contract_version": 3,
+        "process_name": "Invoice Processing",
         "platform": "uipath",
         "os": "windows",
         "variables": {"invoice_id": "INV-100", "retry": 1},
@@ -20,7 +20,7 @@ def valid_recovery_payload() -> dict[str, Any]:
                 "activity_name": "Type invoice id",
                 "event_id": "0",
                 "event_name": "Type invoice id",
-                "model_event_id": "type_invoice_id",
+                "task_id": "type_invoice_id",
                 "action_type": "type",
                 "application": "SAP",
                 "input": "INV-100",
@@ -37,7 +37,7 @@ def valid_recovery_payload() -> dict[str, Any]:
             "activity_name": "Click Submit",
             "event_id": "2",
             "event_name": None,
-            "model_event_id": "click_submit",
+            "task_id": "click_submit",
             "action_type": "click",
             "application": "SAP",
             "input": "",

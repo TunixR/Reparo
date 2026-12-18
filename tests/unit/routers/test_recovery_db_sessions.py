@@ -165,7 +165,10 @@ def test_no_connection_is_held_while_a_node_runs(
     session.expire_all()
     exception = session.exec(select(RobotException)).one()
     assert exception.infered_success is False
-    assert exception.recovery_context.task_name == valid_recovery_payload["task_name"]
+    assert (
+        exception.recovery_context.process_name
+        == valid_recovery_payload["process_name"]
+    )
 
 
 def test_no_connection_is_held_while_an_eval_runs(

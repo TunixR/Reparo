@@ -9,22 +9,24 @@ GATEWAY_PROMPT = (DEFAULT_PROMPTS_DIR / "gateway.md").read_text(encoding="utf-8"
 """The seeded Gateway Orchestrator prompt, run by the error filtering eval."""
 
 
-MODEL_EVENT_GUIDANCE = """How the UI log maps onto `model`:
-- A model event is a task defined in `model`; its model event id is the task's `id`, the same on every run and loop pass.
-- `event_id` (in `ui_log` and `errored_act`) only identifies an occurrence in this run, counting up. It is never a task of `model`.
-- `model_event_id` (nullable, in `ui_log` and `errored_act`) is the id of the task in `model` that the entry performed. Use it to find the model event an entry performed.
-- Only when `model_event_id` is missing, match `event_name` against the task names in `model`, ignoring any trailing ` #<n>` suffixes. If more than one task matches, say that the match is ambiguous.
-- `event_name` ends with one ` #<pass>` per loop that encloses the event, outermost first and 0-based (e.g. `Click Approve #1#2` is the second pass of the outer loop and the third of the inner one). Read the current loop passes off the suffix of `errored_act.event_name`; no suffix means the event is not inside a loop."""
+_RECOVERY_INFERER_PROMPT = (DEFAULT_PROMPTS_DIR / "recovery_inferer.md").read_text(
+    encoding="utf-8"
+)
+_GUIDANCE_START = _RECOVERY_INFERER_PROMPT.index("How the UI log maps onto `model`:")
+TASK_GUIDANCE = _RECOVERY_INFERER_PROMPT[
+    _GUIDANCE_START : _RECOVERY_INFERER_PROMPT.index("\n\n", _GUIDANCE_START)
+]
+"""How the UI log maps onto `model`, as the seeded Recovery Inferer prompt explains it."""
 
 
 RECOVERY_CONTEXT_INPUTS = """You will be given:
-1. `task_name`: short description of the business task that failed
+1. `process_name`: the name of the Process that failed, which states its business objective
 2. `platform`: RPA platform name
 3. `os`: operating system where execution happened
 4. `variables`: process variables and known runtime values
 5. `ui_log`: ordered list of recent UI activities before the failure
 6. `errored_act`: structured details for the failed activity
-7. `model`: the process model, in BPMN XML or another textual format (e.g. an indented outline), whose task ids are model event ids"""
+7. `model`: the process model, in BPMN XML or another textual format (e.g. an indented outline), whose task ids are Task ids"""
 """The failure context both the task inference agent and its judge receive, as a numbered list."""
 
 
@@ -42,12 +44,12 @@ Your role is to analyze the current state, understand what went wrong, and gener
 Use `errored_act` as the primary failure anchor and `ui_log` as the ordered execution timeline leading to it.
 
 ## Recovery Objective
-The recovery task must enable the process to continue toward completing `task_name`.
+The recovery task must enable the process to continue toward completing `process_name`.
 - The failed activity is just ONE step in a larger business process
-- Recovery means getting back on track to complete the CURRENT GOAL stated in `task_name`
-- The recovery task should reflect the business intent from `task_name` and the CURRENT SUBTASK OBJECTIVE, not just describe the mechanical action that failed
+- Recovery means getting back on track to complete the CURRENT GOAL stated in `process_name`
+- The recovery task should reflect the business intent from `process_name` and the CURRENT SUBTASK OBJECTIVE, not just describe the mechanical action that failed
 
-**First Key principle**: Ask yourself "What needs to happen next to fulfill the CURRENT business objective in `task_name`?" not just "What action failed?"
+**First Key principle**: Ask yourself "What needs to happen next to fulfill the CURRENT business objective in `process_name`?" not just "What action failed?"
 **Second Key principle**: You MUST identify very well which subtasks belong to the process, and very smartly limit the scope to the recovery to the CURRENT SUBTASK business objective.
 
 IF THE FIRST AND SECONDARY PRINCIPLE CONFLICT, YOU MUST ALWAYS WITHOUT EXCEPTION HANG ON TO THE FIRST KEY PRINCIPLE.
@@ -57,7 +59,7 @@ Use this deterministic context-reading method:
 1. Identify the failed interaction from `errored_act` (action intent, app context, and error details).
 2. Reconstruct recent execution from `ui_log` and `errored_act` to infer what changed right before failure.
 3. Use `variables` + `model` text to infer the intended continuation state after recovery.
-4. **Reference `task_name` to ensure the recovery task aligns with the current subtask business objective.**
+4. **Reference `process_name` to ensure the recovery task aligns with the current subtask business objective.**
 
 Interpretation details for recovery attributes:
 - `errored_act.event_name` / `errored_act.activity_name` (nullable): expected interaction at failure point.
@@ -69,7 +71,7 @@ Interpretation details for recovery attributes:
 - `ui_log`: immediate path history for identifying state drift and interruption causes.
 
 """
-    + MODEL_EVENT_GUIDANCE
+    + TASK_GUIDANCE
     + """
 
 Critical execution policy:
@@ -129,13 +131,13 @@ Avoid referencing steps to follow. For example, do not say "Do X via Y" or "Do X
 
 ## Critical Reminders (DO NOT SKIP)
 Before generating your final task:
-1. ✓ Have you referenced `task_name` to understand the business objective?
+1. ✓ Have you referenced `process_name` to understand the business objective?
 2. ✓ Have you checked if a Special Case applies?
-3. ✓ Does your task describe the business GOAL (from `task_name`), not just the failed METHOD?
+3. ✓ Does your task describe the business GOAL (from `process_name`), not just the failed METHOD?
 4. ✓ Have you avoided mentioning specific UI elements or fields from the failed path?
 5. ✓ Have you avoided mentioning specific variables, fields, fillable items, or values from the failed path?
 6. ✓ Have you reflected on the variables that need to be filled in the recovery task in the case of an extraction failure, and explicitly referenced the values to be extracted?
-7. ✓ Does your task help complete `task_name`, not just retry the failed action?
+7. ✓ Does your task help complete `process_name`, not just retry the failed action?
 
 Please generate and judge your own instructions based on the above context iteratively until you are confident that the generated task is the best possible recovery task for the given failure context.
 
@@ -149,7 +151,7 @@ Your output should be a JSON object with the following format:
     "history": "Describe the relevant history of interactions leading to the failure, referencing `ui_log` and `errored_act` to reconstruct the timeline and state changes",
     "interaction": "Describe the failed interaction's nature, category, and apparent business intent",
     "future": "Describe the intended future flow of actions, and which would make sense to include in the recovery task based on the Guidelines and Special Cases",
-    "recall": "State which rule/special case you're applying, why it applies, and how `task_name` informs the recovery goal",
+    "recall": "State which rule/special case you're applying, why it applies, and how `process_name` informs the recovery goal",
     "loops": [
         {
             "iteration": 1,
@@ -168,7 +170,7 @@ Your output should be a JSON object with the following format:
             "self-judgment": "Critique of Draft n. You MUST answer: Did I mention the specific field, button, or value that failed? Does this describe the target state rather than the mechanical steps?"
         }
     ]
-    "final_task": "Final recovery task that aligns with `task_name` and current subtask objective"
+    "final_task": "Final recovery task that aligns with `process_name` and current subtask objective"
 }
 ```
 

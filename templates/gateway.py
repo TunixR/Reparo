@@ -17,17 +17,17 @@ class ResponseToRPA(TemplateModel):
         default=False,
         description="Whether the recovery completed the rest of the process.",
     )
-    continue_from_model_event_id: SkipJsonSchema[str | None] = Field(
+    continue_from_task_id: SkipJsonSchema[str | None] = Field(
         default=None,
         description=(
-            "The task id of `model` the robot runs next; null when the process is "
+            "The Task id of the Task the robot runs next; null when the process is "
             "finished or the recovery failed."
         ),
     )
     loop_iteration: SkipJsonSchema[list[int]] = Field(
         default_factory=list,
         description=(
-            "0-based pass of each loop enclosing that task, outermost first; [] when "
+            "0-based pass of each loop enclosing that Task, outermost first; [] when "
             "it is in no loop, the process is finished or the recovery failed."
         ),
     )

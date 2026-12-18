@@ -214,7 +214,7 @@ def _load_image_content(image_path: Path) -> ContentBlock:
 def _handler_instruction(payload: dict[str, Any]) -> str:
     """The text instruction describing a recovery payload to the task inference agent."""
     return (
-        f"task_name: {payload.get('task_name', '')},\n"
+        f"process_name: {payload['process_name']},\n"
         f"platform={payload.get('platform', '')},\n"
         f"os={payload.get('os', '')},\n"
         f"variables={json.dumps(payload.get('variables', {}))},\n"

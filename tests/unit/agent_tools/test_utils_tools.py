@@ -84,17 +84,20 @@ def _assert_rejected_and_refunded(
 # ---------------------------------------------------------------------------
 
 
-def test_rejects_an_unknown_model_event_id():
+def test_rejects_an_unknown_task_id():
     state = _state(SPENDING_APPROVAL_MODEL)
 
     result = _call(
-        state, process_finished=False, model_event_id="click_aprove", loop_iteration=[2]
+        state,
+        process_finished=False,
+        continue_from_task_id="click_aprove",
+        loop_iteration=[2],
     )
 
     _assert_rejected_and_refunded(
         state,
         result,
-        "'click_aprove' is not an Event of the model",
+        "'click_aprove' is not a Task of the model",
         "click_approve (Click Approve)",
     )
 
@@ -103,10 +106,10 @@ def test_rejects_a_ui_log_event_id_that_is_not_a_task_id():
     state = _state(SPENDING_APPROVAL_MODEL)
 
     result = _call(
-        state, process_finished=False, model_event_id="8", loop_iteration=[2]
+        state, process_finished=False, continue_from_task_id="8", loop_iteration=[2]
     )
 
-    _assert_rejected_and_refunded(state, result, "'8' is not an Event of the model")
+    _assert_rejected_and_refunded(state, result, "'8' is not a Task of the model")
 
 
 def test_rejects_a_loop_iteration_of_the_wrong_length():
@@ -115,7 +118,7 @@ def test_rejects_a_loop_iteration_of_the_wrong_length():
     result = _call(
         state,
         process_finished=False,
-        model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[1, 2],
     )
 
@@ -133,7 +136,7 @@ def test_rejects_passes_for_an_event_in_no_loop():
     result = _call(
         state,
         process_finished=False,
-        model_event_id="open_requests",
+        continue_from_task_id="open_requests",
         loop_iteration=[0],
     )
 
@@ -148,21 +151,21 @@ def test_rejects_a_negative_pass():
     result = _call(
         state,
         process_finished=False,
-        model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[-1],
     )
 
     _assert_rejected_and_refunded(state, result, "can't be negative")
 
 
-def test_rejects_a_missing_model_event_id_when_the_process_is_not_finished():
+def test_rejects_a_missing_task_id_when_the_process_is_not_finished():
     state = _state(SPENDING_APPROVAL_MODEL)
 
     result = _call(
-        state, process_finished=False, model_event_id=None, loop_iteration=[]
+        state, process_finished=False, continue_from_task_id=None, loop_iteration=[]
     )
 
-    _assert_rejected_and_refunded(state, result, "model_event_id is required")
+    _assert_rejected_and_refunded(state, result, "continue_from_task_id is required")
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +179,10 @@ def test_stores_a_task_inside_an_xor_branch_whose_ui_log_ids_differ():
     state = _state(APPROVAL_XOR_MODEL)
 
     result = _call(
-        state, process_finished=False, model_event_id="click_reject", loop_iteration=[]
+        state,
+        process_finished=False,
+        continue_from_task_id="click_reject",
+        loop_iteration=[],
     )
 
     assert result.tool_result["status"] == "success"
@@ -186,7 +192,7 @@ def test_stores_a_task_inside_an_xor_branch_whose_ui_log_ids_differ():
     )
     assert state[CONTINUATION_STATE_KEY] == Continuation(
         process_finished=False,
-        continue_from_model_event_id="click_reject",
+        continue_from_task_id="click_reject",
         loop_iteration=[],
     )
 
@@ -197,7 +203,7 @@ def test_stores_both_passes_of_nested_loops():
     result = _call(
         state,
         process_finished=False,
-        model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[1, 2],
     )
 
@@ -215,7 +221,7 @@ def test_stores_the_passes_as_given_for_a_compact_model_of_unknown_depth():
     result = _call(
         state,
         process_finished=False,
-        model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[2],
     )
 
@@ -223,7 +229,7 @@ def test_stores_the_passes_as_given_for_a_compact_model_of_unknown_depth():
     assert "can't be read from this model" in _text(result)
     assert state[CONTINUATION_STATE_KEY] == Continuation(
         process_finished=False,
-        continue_from_model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[2],
     )
 
@@ -241,7 +247,7 @@ def test_traces_an_unchecked_loop_depth_on_the_tool_span(
         _ = _call(
             _state(model),
             process_finished=False,
-            model_event_id="click_approve",
+            continue_from_task_id="click_approve",
             loop_iteration=loop_iteration,
         )
 
@@ -254,13 +260,16 @@ def test_stores_a_finished_process():
     state = _state(SPENDING_APPROVAL_MODEL)
 
     result = _call(
-        state, process_finished=True, model_event_id="ignored", loop_iteration=[9]
+        state,
+        process_finished=True,
+        continue_from_task_id="ignored",
+        loop_iteration=[9],
     )
 
     assert result.tool_result["status"] == "success"
     assert state[CONTINUATION_STATE_KEY] == Continuation(
         process_finished=True,
-        continue_from_model_event_id=None,
+        continue_from_task_id=None,
         loop_iteration=[],
     )
 
@@ -269,25 +278,28 @@ def test_a_later_valid_call_replaces_a_rejected_one():
     state = _state(SPENDING_APPROVAL_MODEL)
 
     rejected = _call(
-        state, process_finished=False, model_event_id="8", loop_iteration=[2]
+        state, process_finished=False, continue_from_task_id="8", loop_iteration=[2]
     )
     accepted = _call(
         state,
         process_finished=False,
-        model_event_id="click_approve",
+        continue_from_task_id="click_approve",
         loop_iteration=[2],
     )
 
     assert rejected.tool_result["status"] == "error"
     assert accepted.tool_result["status"] == "success"
-    assert state[CONTINUATION_STATE_KEY].continue_from_model_event_id == "click_approve"
+    assert state[CONTINUATION_STATE_KEY].continue_from_task_id == "click_approve"
 
 
 def test_fails_without_a_model_in_the_invocation_state():
     state: dict[str, Any] = {"agent": MagicMock()}
 
     result = _call(
-        state, process_finished=False, model_event_id="click_approve", loop_iteration=[]
+        state,
+        process_finished=False,
+        continue_from_task_id="click_approve",
+        loop_iteration=[],
     )
 
     assert result.tool_result["status"] == "error"
@@ -296,7 +308,8 @@ def test_fails_without_a_model_in_the_invocation_state():
 
 
 @pytest.mark.parametrize(
-    "field", ["recovered", "process_finished", "model_event_id", "loop_iteration"]
+    "field",
+    ["recovered", "process_finished", "continue_from_task_id", "loop_iteration"],
 )
 def test_every_argument_is_required(field: str):
     schema = set_continuation.tool_spec["inputSchema"]["json"]
@@ -312,7 +325,7 @@ def test_stores_a_failed_recovery_without_reading_the_model():
         state,
         recovered=False,
         process_finished=False,
-        model_event_id=None,
+        continue_from_task_id=None,
         loop_iteration=[],
     )
 
@@ -329,7 +342,7 @@ def test_a_failed_recovery_ignores_the_continuation_arguments():
         state,
         recovered=False,
         process_finished=False,
-        model_event_id="not_a_task",
+        continue_from_task_id="not_a_task",
         loop_iteration=[-1],
     )
 
@@ -343,10 +356,12 @@ def test_a_later_call_replaces_a_failed_recovery():
         state,
         recovered=False,
         process_finished=False,
-        model_event_id=None,
+        continue_from_task_id=None,
         loop_iteration=[],
     )
 
-    _ = _call(state, process_finished=True, model_event_id=None, loop_iteration=[])
+    _ = _call(
+        state, process_finished=True, continue_from_task_id=None, loop_iteration=[]
+    )
 
     assert state[CONTINUATION_STATE_KEY] == Continuation(process_finished=True)

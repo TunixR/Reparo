@@ -30,7 +30,7 @@ Each entry has this shape:
 {
   "id": 1,
   "payload": {
-    "task_name": "...",
+    "process_name": "...",
     "platform": "...",
     "os": "...",
     "variables": {},
@@ -44,8 +44,8 @@ Each entry has this shape:
 
 Use `--payload-id` to choose which payload to send. The payload is sent as stored, except that the
 client always sets `contract_version` to the Contract version the backend speaks, whatever the
-catalog holds. A UI log entry or `errored_act` that carries a `model_event_id` (the id of the
-Event it performed in `model`) is sent with it. `capabilities` is optional; without it the server
+catalog holds. A UI log entry or `errored_act` that carries a `task_id` (the Task id of the Task
+the Event performed in `model`) is sent with it. `capabilities` is optional; without it the server
 assumes `vision` only. Use `--capabilities` to send other capabilities without editing the catalog.
 
 ## Run
@@ -82,7 +82,7 @@ The client prints a JSON summary when the run ends. After a `done` it holds the 
   "done": {
     "success": true,
     "process_finished": false,
-    "continue_from_model_event_id": "act_4",
+    "continue_from_task_id": "act_4",
     "loop_iteration": [],
     "variables": {}
   }

@@ -163,7 +163,7 @@ def test_recovery_turn_is_one_trace_joined_to_the_database(
         await agent.invoke_async("Recover the robot")
         invocation_state[CONTINUATION_STATE_KEY] = Continuation(
             process_finished=False,
-            continue_from_model_event_id="click_submit",
+            continue_from_task_id="click_submit",
             loop_iteration=[],
         )
         return NodeRun(output=ResponseToRPA(success=True))

@@ -573,8 +573,8 @@ def test_a_graph_created_and_enabled_through_the_api_is_the_one_recoveries_run(
     not_done = {"field": "done", "op": "eq", "value": False}
     _ = build_agent_graph(
         [
-            ("worker", worker, True, {"task": "recovery.task_name"}),
-            ("gui", gui_agent, False, {"task": "recovery.task_name"}),
+            ("worker", worker, True, {"task": "recovery.process_name"}),
+            ("gui", gui_agent, False, {"task": "recovery.process_name"}),
             ("continue", continuation_agent),
         ],
         [("worker", "gui", 0, not_done), ("gui", "continue")],
@@ -845,8 +845,8 @@ def test_a_gui_node_is_routed_on_its_run_report(
 @pytest.mark.parametrize(
     ("input_map", "fragments"),
     [
-        ({"tsk": "recovery.task_name"}, ("'tsk'", "isn't an argument", "task")),
-        ({"task": "recovery.task"}, ("'recovery.task'", "'task'", "task_name")),
+        ({"tsk": "recovery.process_name"}, ("'tsk'", "isn't an argument", "task")),
+        ({"task": "recovery.task"}, ("'recovery.task'", "'task'", "process_name")),
         (
             {"task": "recovery.ui_log.case_id"},
             ("'recovery.ui_log.case_id'", "no fields"),
@@ -854,8 +854,8 @@ def test_a_gui_node_is_routed_on_its_run_report(
         ({"task": "ghost.reason"}, ("'ghost.reason'", "no node 'ghost'")),
         ({"task": "a.nte"}, ("'a.nte'", "'nte'", "GraphReport", "note")),
         (
-            {"task": "task_name"},
-            ("'task_name'", "recovery.<field>", "<node_key>.<field>"),
+            {"task": "process_name"},
+            ("'process_name'", "recovery.<field>", "<node_key>.<field>"),
         ),
     ],
 )
@@ -878,7 +878,7 @@ def test_an_input_map_maps_arguments_to_recovery_inputs_or_node_outputs(
 
 @pytest.mark.parametrize(
     "path",
-    ["recovery.task_name", "recovery.errored_act.error_code", "a.finding.reason"],
+    ["recovery.process_name", "recovery.errored_act.error_code", "a.finding.reason"],
 )
 def test_an_input_map_that_resolves_is_valid(
     client: TestClient,
@@ -922,7 +922,7 @@ def test_an_argument_bound_only_on_one_branch_is_rejected(
     noted_agent: Agent,
     tasked_agent: Agent,
 ):
-    gui = ("gui", gui_agent, True, {"task": "recovery.task_name"})
+    gui = ("gui", gui_agent, True, {"task": "recovery.process_name"})
     branches = [("gui", "b", 0, GOAL_REACHED), ("gui", "c", 1), ("b", "d"), ("c", "d")]
     by_name = build_agent_graph(
         [gui, ("b", graph_agents["Alpha"]), ("c", mock_agent), ("d", noted_agent)],
@@ -1173,7 +1173,7 @@ def test_a_write_to_an_enabled_graph_must_keep_its_bindings_valid(
     graph = build_agent_graph(
         [
             ("a", graph_agents["Alpha"]),
-            ("b", tasked_agent, False, {"task": "recovery.task_name"}),
+            ("b", tasked_agent, False, {"task": "recovery.process_name"}),
         ],
         [("a", "b")],
         enabled=True,
@@ -1187,7 +1187,7 @@ def test_a_write_to_an_enabled_graph_must_keep_its_bindings_valid(
 
     _rejected(response, "Node 'b'", "'nte'")
     body = client.get(f"/agent_graphs/{graph.id}", headers=admin_headers).json()
-    assert body["nodes"][1]["input_map"] == {"task": "recovery.task_name"}
+    assert body["nodes"][1]["input_map"] == {"task": "recovery.process_name"}
 
 
 def test_a_recovery_path_reads_the_recovery_inputs_even_beside_a_node_keyed_recovery(
@@ -1201,7 +1201,7 @@ def test_a_recovery_path_reads_the_recovery_inputs_even_beside_a_node_keyed_reco
         [
             ("a", graph_agents["Alpha"]),
             ("recovery", graph_agents["Beta"]),
-            ("b", tasked_agent, False, {"task": "recovery.task_name"}),
+            ("b", tasked_agent, False, {"task": "recovery.process_name"}),
         ],
         [("a", "recovery", 0, CONDITION), ("a", "b", 1), ("recovery", "b")],
     )

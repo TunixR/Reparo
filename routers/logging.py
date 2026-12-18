@@ -38,7 +38,7 @@ from s3.utils import S3Client
 class RecoveryContextEnriched(BaseModel):
     id: UUID
     robot_exception_id: UUID
-    task_name: str
+    process_name: str
     platform: str
     os: str
     variables: dict[str, Any]

@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-PAYLOAD = {"task_name": "Approve", "ui_log": [], "errored_act": "click"}
+PAYLOAD = {"process_name": "Approve", "ui_log": [], "errored_act": "click"}
 
 
 class FakeRunner:
